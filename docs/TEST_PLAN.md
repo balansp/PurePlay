@@ -7,7 +7,7 @@ Run everything with:
 ```
 
 All automated tests run on the JVM (plain JUnit, kotlinx-coroutines-test, Turbine, Robolectric 4.16
-for Room/Compose). No emulator, device or real receiver is touched. **Last run: 208 tests, 0
+for Room/Compose). No emulator, device or real receiver is touched. **Last run: 226 tests, 0
 failures, 0 skipped.** The mock-receiver suite was re-run 10× and the HTTP suite 3× to check for
 flakiness (all passed after fixing the races described below).
 
@@ -22,18 +22,18 @@ flakiness (all passed after fixing the races described below).
 | `QueuePersistenceTest` (Robolectric/Room) | 4 | Queue persistence round-trip, replacement, special characters, 2 500-item chunking |
 | `NativeAudioParserTest` | 7 | FLAC STREAMINFO (incl. ID3 prefix, 24/192), WAV, AIFF (80-bit rate), DSF, ALAC (96 kHz via ALACSpecificConfig), garbage → null, quality line |
 | `HeosProtocolTest` | 13 | Command serialization, allowlist, URL/pid validation, encoding, response/event/error parsing, `command under process`, JSON |
-| `DlnaAndDiscoveryTest` | 10 | Device description, XXE refusal, SOAP envelope/response/fault, time parsing, protocol-info negotiation, DIDL escaping, SSDP, AVR-X1800H identification, Denon status parsing |
-| `ReceiverSafetyGuardTest` | 23 | Published volume is receiver-confirmed only and cleared on failure/disconnect, MVMAX republish, volume scale conversion, 75 ceiling, receiver limit, stale/unknown rejection, rate limiting, allowlist validation, identity gating, epoch discard, timeouts, bounded retries, external changes |
+| `DlnaAndDiscoveryTest` | 11 | Device description, XXE refusal, SOAP envelope/response/fault, time parsing, protocol-info negotiation, DIDL escaping, SSDP, AVR-X1800H identification, Denon status parsing (incl. `MS` sound-mode reports) |
+| `ReceiverSafetyGuardTest` | 27 | Published volume is receiver-confirmed only and cleared on failure/disconnect, MVMAX republish, volume scale conversion, 75 ceiling, receiver limit, stale/unknown rejection, rate limiting, allowlist validation, identity gating, epoch discard, timeouts, bounded retries, external changes, sound-mode allowlist/rate limit/no retry/no volume, sound-mode report mapping |
 | `MediaHttpServerTest` (real sockets) | 13 | SHA-256 equality, full GET, ranges (open/suffix/clamped), reassembly hash, HEAD, 416 cases, DLNA headers, unauthorized tokens and traversal, revocation, non-LAN 403, concurrency + 503, interrupted clients, 256 MB sparse file |
-| `MockReceiverTest` (simulated AVR) | 19 | See below |
-| `PlayerScreenTest` (Robolectric Compose) | 11 | Main player, 64 dp button, gestures (left/right; vertical, short & diagonal ignored), playlist view rendering and auto-scroll, shuffle/repeat cycling, play/pause, error/empty states, accessibility actions |
+| `MockReceiverTest` (simulated AVR) | 34 | See below |
+| `PlayerScreenTest` (Robolectric Compose) | 16 | Main player, 64 dp button, gestures (left/right; vertical, short & diagonal ignored), playlist view rendering and auto-scroll, shuffle/repeat cycling, play/pause, error/empty states, accessibility actions, sound-mode row (48 dp, hidden for local playback, disabled while unknown/pending, no overlapping touch targets) and selector |
 | `FolderAndDeviceUiTest` (Robolectric Compose) | 13 | Folder navigation/counts/breadcrumb, clickable and deeply nested breadcrumbs, tri-state select all, Play all / Shuffle & play with and without selection, rapid presses, empty/unreadable folders, recursive selection → 9 tracks without duplicates, single file add, search, device selector, manual IP validation |
 | `VolumeOverlayTest` (Robolectric Compose) | 7 | Overlay size, confirmed value / `--`, 2 s dismissal with timer reset, hide on disconnect, touch pass-through, playlist positioning (8 dp, centred), progress over effective range and clamping |
-| `ScreenshotTest` | 3 | Renders `docs/screenshots/player_and_playlist.png`, `volume_overlay.png` and `file_explorer.png` |
+| `ScreenshotTest` | 4 | Renders `docs/screenshots/player_and_playlist.png`, `volume_overlay.png`, `file_explorer.png` and `sound_mode.png` |
 
 ### Simulated receiver (`MockReceiver`)
 
-A test-only HEOS CLI server, Denon `MV` control server and UPnP AVTransport/ConnectionManager
+A test-only HEOS CLI server, Denon `MV`/`MS` control server and UPnP AVTransport/ConnectionManager
 renderer on loopback ports. The renderer **downloads the published URL and hashes it**, so the
 end-to-end path (SAF-like file → `MediaHttpServer` → renderer) is verified byte for byte.
 
@@ -54,6 +54,14 @@ end-to-end path (SAF-like file → `MediaHttpServer` → renderer) is verified b
 | Unsupported commands | `seek over heos is unsupported`, `unknown heos commands are rejected before sending` |
 | Unsupported formats | `unsupported formats are refused without transcoding or sending anything` |
 | HEOS URL transport | `heos url playback defers loading until play and reports progress and completion` |
+| Sound mode query / parsing | `current sound mode is queried and parsed without changing it` |
+| Sound mode selection + acknowledgement, no volume change | `selection is confirmed by the receiver event and never touches volume`, `dts surround is confirmed by whichever dts upmixer the receiver applies` |
+| Unsupported (refused) mode | `refused mode fails gracefully and shows the receiver's actual mode` |
+| Missing event / command timeout | `missing event falls back to one MS query for acknowledgement`, `command timeout without any receiver response fails cleanly` |
+| External and unknown modes | `external changes from the remote are reported including unknown modes` |
+| Rapid selection | `rapid selections send one command and later ones are dropped` |
+| Disconnection / reconnection | `disconnection clears the mode and reconnection only reads it` |
+| Lossless playback unaffected | `sound mode change leaves lossless playback untouched` |
 
 ### Defects found by the tests and fixed
 
@@ -131,3 +139,14 @@ Record date, phone model/Android version, AVR firmware, and result for each.
 ### Protected settings (verify unchanged after a full session)
 
 - [ ] Speaker configuration, Audyssey, channel levels, subwoofer level, crossovers, sound mode, volume limit, input.
+
+### Sound mode (AVR-X1800H, physical verification required)
+
+- [ ] Connecting shows the receiver's current mode under the quality line; it is not changed.
+- [ ] Each offered mode is applied (front display) and the row updates; Pure Direct outside North America.
+- [ ] Auto reports `MSAUTO` (or note what it reports); Dolby Surround / DTS Neural:X on 2-channel FLAC.
+- [ ] Changing the mode with the remote or HEOS/AVR Remote app updates PurePlay within 5 s.
+- [ ] A mode the input cannot use shows the error and the receiver's actual mode; nothing is retried.
+- [ ] Volume (front display) is identical before and after every sound mode change.
+- [ ] Playback continues without a gap or restart while changing modes.
+- [ ] With another app holding port 23, the sound mode row is hidden.

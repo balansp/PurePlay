@@ -1,6 +1,7 @@
 package com.pureplay.player.domain.safety
 
 import com.pureplay.player.domain.model.ReceiverVolume
+import com.pureplay.player.domain.soundmode.SoundMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -15,12 +16,16 @@ sealed interface ApprovedCommand {
     data class AbsoluteVolume(val write: VolumeWrite) : ApprovedCommand
     /** Smallest relative decrease; only used when the current volume is unknown (decrease is the safe direction). */
     data object StepDown : ApprovedCommand
+    /** A validated Denon "MS" parameter from [com.pureplay.player.domain.soundmode.SoundMode.COMMANDS]. */
+    data class SetSoundMode(val parameter: String) : ApprovedCommand
 }
 
 /** Implemented by the receiver session. Only the guard calls it. */
 interface ReceiverControlPort {
     /** True when an absolute 0.5 dB-capable volume channel (Denon "MV") is available. */
     val absoluteVolumeAvailable: Boolean
+    /** True when the Denon control channel (sound mode) is connected. */
+    val controlChannelAvailable: Boolean get() = absoluteVolumeAvailable
     suspend fun perform(command: ApprovedCommand): Any?
 }
 
@@ -32,6 +37,8 @@ data class SafetyPolicy(
     val maxCommandsPerSecond: Int = 10,
     val commandTimeoutMs: Long = 5_000,
     val maxQueryRetries: Int = 2,
+    /** Minimum spacing between explicit sound-mode changes; faster requests are dropped, never queued. */
+    val minSoundModeIntervalMs: Long = 1_000,
     val retryBaseDelayMs: Long = 250,
 ) {
     init {
@@ -64,6 +71,7 @@ class ReceiverSafetyGuard(
     private val confirmedState = kotlinx.coroutines.flow.MutableStateFlow<ReceiverVolume?>(null)
     @Volatile private var receiverMax: Double? = null
     private var lastVolumeWriteAt = Long.MIN_VALUE / 2
+    private var lastSoundModeAt = Long.MIN_VALUE / 2
     private val recentCommands = ArrayDeque<Long>()
 
     /** Receiver-confirmed volume; never an optimistic local value. Null when unknown, failed or disconnected. */
@@ -137,6 +145,9 @@ class ReceiverSafetyGuard(
             if (!admitRate()) return@withLock GuardResult.Rejected("Command rate limited")
             when (command) {
                 is ReceiverCommand.VolumeStep -> volumeStep(p, command.up, myEpoch)
+                is ReceiverCommand.SetSoundMode -> soundMode(p, command)
+                ReceiverCommand.QuerySoundMode ->
+                    if (!p.controlChannelAvailable) GuardResult.Rejected("Denon control channel unavailable") else run(p, command)
                 else -> run(p, command)
             }
         }
@@ -157,6 +168,9 @@ class ReceiverSafetyGuard(
             }
         }
         is ReceiverCommand.Seek -> if (command.positionMs !in 0..MAX_SEEK_MS) "Seek position out of range" else null
+        is ReceiverCommand.SetSoundMode -> command.mode.command.let { c ->
+            if (c == null || c !in SoundMode.COMMANDS || !SOUND_MODE_PARAM.matches(c)) "Sound mode not selectable" else null
+        }
         else -> null
     }
 
@@ -184,6 +198,22 @@ class ReceiverSafetyGuard(
             }
         }
         return GuardResult.Failed(lastError?.message ?: "Command failed")
+    }
+
+    /** One explicit sound-mode write: no retry (a resend could change the mode twice), no volume change. */
+    private suspend fun soundMode(p: ReceiverControlPort, command: ReceiverCommand.SetSoundMode): GuardResult<Any?> {
+        if (!p.controlChannelAvailable) return GuardResult.Rejected("Denon control channel unavailable")
+        val t = now()
+        if (t - lastSoundModeAt < policy.minSoundModeIntervalMs) return GuardResult.Rejected("Sound mode rate limited")
+        lastSoundModeAt = t
+        return try {
+            GuardResult.Ok(withTimeout(policy.commandTimeoutMs) { p.perform(ApprovedCommand.SetSoundMode(command.mode.command!!)) })
+        } catch (e: CancellationException) {
+            if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+            GuardResult.Failed("Sound mode command timed out")
+        } catch (e: Exception) {
+            GuardResult.Failed(e.message ?: "Sound mode command failed")
+        }
     }
 
     private suspend fun volumeStep(p: ReceiverControlPort, up: Boolean, myEpoch: Long): GuardResult<Any?> {
@@ -233,5 +263,6 @@ class ReceiverSafetyGuard(
 
     companion object {
         const val MAX_SEEK_MS = 24L * 60 * 60 * 1000
+        private val SOUND_MODE_PARAM = Regex("""^[A-Z][A-Z :]{0,24}$""")
     }
 }

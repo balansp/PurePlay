@@ -14,7 +14,7 @@ physical device was available; no real receiver was contacted.
 | `assembleDebug` | ✅ `app-debug.apk` — 41.6 MB (debuggable, unminified) |
 | `assembleRelease` | ✅ `app-release-unsigned.apk` — 4.36 MB (R8 + resource shrinking), measured |
 | `lintDebug` | ✅ 0 errors; remaining warnings are newer-dependency notices, KTX suggestions, the intentionally exported Media3 service, and cleartext traffic (required for LAN UPnP) |
-| `testDebugUnitTest` | ✅ 208 tests, 0 failures |
+| `testDebugUnitTest` | ✅ 226 tests, 0 failures |
 | Release on device | ⚠️ Not run — R8 keep rules rely on library consumer rules (Hilt, Room, Media3) and must be smoke-tested |
 
 ## Phases
@@ -60,6 +60,7 @@ physical device was available; no real receiver was contacted.
 | Format verification via ConnectionManager sink list; refusal instead of transcoding | Simulated |
 | Denon `MV` 0.5 dB volume, `MVMAX` limit, external changes | Simulated |
 | ReceiverSafetyGuard (ceiling, stale, rate, allowlist, epochs, retries) | Tested |
+| Receiver sound mode: `MS?` on (re)connect, `MS` events, explicit selection with receiver acknowledgement, selector dialog | Tested against simulated AVR; not verified on the AVR-X1800H |
 | Identity verification and auto-reconnect without side effects | Logic tested/simulated; live untested |
 | Hardware volume keys → receiver (foreground) | Built, untested on device |
 | Receiver volume overlay (confirmed value, timing, position, pass-through) | Tested (Robolectric UI + guard/mock tests); untested on device |
@@ -76,7 +77,11 @@ physical device was available; no real receiver was contacted.
 * Receiver-reported input resolution is shown as "Not reported" (no documented query used).
 * No gapless transitions on the receiver (`SetNextAVTransportURI` not used).
 * DLNA completion uses 1 s polling while playing (no GENA subscription).
-* Denon port 23 commonly allows one client; if busy, volume increases are refused.
+* Denon port 23 commonly allows one client; if busy, volume increases are refused and the sound
+  mode is hidden.
+* Sound-mode commands are taken from Denon's CY2022 protocol sheet (X2800H/S970H) and the
+  AVR-X1800H manual; X1800H behaviour (Pure Direct outside North America, Auto/Dolby/DTS reports)
+  is physically unverified. DTS Virtual:X has no documented command and is display-only.
 * Folder counts are immediate children only; browser search filters the current folder only.
 * `MediaStore` is not used — SAF tree grants are the single library source (keeps permissions minimal).
 * Android 16+/17 local-network permission changes: target SDK is 36; re-check when targeting 37.

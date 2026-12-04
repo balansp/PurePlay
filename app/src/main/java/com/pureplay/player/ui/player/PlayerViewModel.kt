@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.pureplay.player.domain.model.ConnectionState
 import com.pureplay.player.domain.model.PlaybackStatus
 import com.pureplay.player.domain.model.ReceiverState
+import com.pureplay.player.domain.model.TransportKind
+import com.pureplay.player.domain.soundmode.SoundMode
 import com.pureplay.player.domain.playback.ControllerState
 import com.pureplay.player.domain.playback.PlaybackController
 import com.pureplay.player.domain.playlist.PlaylistRows
@@ -71,6 +73,14 @@ class PlayerViewModel @Inject constructor(
         onNextFolder = { launch { controller.nextFolder() } },
     )
 
+    /** Explicit user choice; [onConfirmed] runs only after the receiver reports the new mode. */
+    fun selectSoundMode(mode: SoundMode, onConfirmed: () -> Unit) = launch {
+        if (receivers.selectSoundMode(mode) == null) onConfirmed()
+    }
+
+    /** Read-only MS? when the selector opens. */
+    fun refreshSoundMode() = launch { receivers.refreshSoundMode() }
+
     private fun launch(block: suspend () -> Unit) { viewModelScope.launch { block() } }
 
     companion object {
@@ -95,6 +105,8 @@ class PlayerViewModel @Inject constructor(
                 errorMessage = pb.errorMessage.takeIf { pb.status == PlaybackStatus.ERROR },
                 canPreviousFolder = c.canPreviousFolder,
                 canNextFolder = c.canNextFolder,
+                // Receiver processing only means something while the receiver is the output.
+                soundMode = r.soundMode.takeIf { r.connection == ConnectionState.CONNECTED && pb.transport != TransportKind.LOCAL },
             )
         }
     }

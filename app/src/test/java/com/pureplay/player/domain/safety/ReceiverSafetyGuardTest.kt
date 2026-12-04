@@ -1,5 +1,6 @@
 package com.pureplay.player.domain.safety
 
+import com.pureplay.player.domain.soundmode.SoundMode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -322,5 +323,60 @@ class ReceiverSafetyGuardTest {
         assertTrue(g.execute(base.copy(artUrl = "http://192.168.1.20:4000/media/abc.flac")) is GuardResult.Rejected)
         assertTrue(g.execute(base.copy(artUrl = "http://192.168.1.20:4000/artwork/a b.jpg")) is GuardResult.Rejected)
         assertEquals(1, port.performed.size)
+    }
+
+    @Test
+    fun `sound mode changes are allowlisted, rate limited, single shot and never touch volume`() = runTest {
+        val (g, port) = setup()
+        // No documented command (receiver-reported only): refused before reaching the port.
+        assertTrue(g.execute(ReceiverCommand.SetSoundMode(SoundMode.DTS_VIRTUAL_X)) is GuardResult.Rejected)
+        assertTrue(port.performed.isEmpty())
+
+        assertTrue(g.execute(ReceiverCommand.SetSoundMode(SoundMode.STEREO)) is GuardResult.Ok)
+        assertEquals(listOf<ApprovedCommand>(ApprovedCommand.SetSoundMode("STEREO")), port.performed)
+        tick(500)
+        val flood = g.execute(ReceiverCommand.SetSoundMode(SoundMode.DIRECT))
+        assertTrue(flood is GuardResult.Rejected && flood.reason.contains("rate limited"))
+
+        tick(1_000)
+        port.failNext = IOException("broken pipe")
+        assertTrue(g.execute(ReceiverCommand.SetSoundMode(SoundMode.DIRECT)) is GuardResult.Failed)
+        assertEquals(2, port.performed.count { it is ApprovedCommand.SetSoundMode }) // not retried
+        assertTrue(port.volumeWrites.isEmpty())
+        assertTrue(port.performed.none { it is ApprovedCommand.StepDown })
+        assertEquals(40.0, port.reportedVolume)
+    }
+
+    @Test
+    fun `sound mode needs a verified session and the denon control channel`() = runTest {
+        val (g, port) = setup(FakePort(absoluteVolumeAvailable = false))
+        assertTrue(g.execute(ReceiverCommand.SetSoundMode(SoundMode.STEREO)) is GuardResult.Rejected)
+        assertTrue(g.execute(ReceiverCommand.QuerySoundMode) is GuardResult.Rejected)
+        val (unverified, p2) = setup(verified = false)
+        assertTrue(unverified.execute(ReceiverCommand.SetSoundMode(SoundMode.STEREO)) is GuardResult.Rejected)
+        val (ended, p3) = setup()
+        ended.endSession()
+        assertTrue(ended.execute(ReceiverCommand.SetSoundMode(SoundMode.STEREO)) is GuardResult.Rejected)
+        assertTrue(port.performed.isEmpty() && p2.performed.isEmpty() && p3.performed.isEmpty())
+    }
+
+    @Test
+    fun `sound mode reports map to the applied processing, not the source format`() {
+        assertEquals(SoundMode.STEREO, SoundMode.fromRaw("STEREO"))
+        assertEquals(SoundMode.DIRECT, SoundMode.fromRaw("DSD DIRECT"))
+        assertEquals(SoundMode.PURE_DIRECT, SoundMode.fromRaw("PURE DIRECT"))
+        assertEquals(SoundMode.DOLBY_SURROUND, SoundMode.fromRaw("DOLBY AUDIO-DSUR"))
+        assertEquals(SoundMode.DOLBY_SURROUND, SoundMode.fromRaw("DTS HD+DSUR"))
+        assertEquals(SoundMode.DTS_NEURAL_X, SoundMode.fromRaw("NEURAL:X"))
+        assertEquals(SoundMode.DTS_NEURAL_X, SoundMode.fromRaw("DOLBY AUDIO-DD+ +NERUAL:X"))
+        assertEquals(SoundMode.DTS_VIRTUAL_X, SoundMode.fromRaw("M CH IN+VIRTUAL:X"))
+        assertEquals(SoundMode.MULTI_CH_STEREO, SoundMode.fromRaw("MCH STEREO"))
+        assertEquals(SoundMode.VIDEO_GAME, SoundMode.fromRaw(" video game "))
+        // Dolby Surround applied to stereo PCM is never shown as Atmos; unknown reports stay verbatim.
+        assertEquals("Dolby Surround", SoundMode.label("DOLBY AUDIO-DSUR"))
+        assertEquals(null, SoundMode.fromRaw("DOLBY ATMOS"))
+        assertEquals("MPEG-H", SoundMode.label("MPEG-H"))
+        assertEquals(null, SoundMode.label(""))
+        assertTrue(SoundMode.COMMANDS.none { it.startsWith("QUICK") || it == "LEFT" || it == "RIGHT" })
     }
 }

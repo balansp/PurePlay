@@ -140,14 +140,46 @@ Polling stops when paused/stopped.
 
 ## Denon control protocol (TCP 23)
 
-* CR-terminated ASCII. Allowlist: `MV?`, `MV<NN>`/`MV<NN5>` (absolute), `MVDOWN`. Nothing else.
+* CR-terminated ASCII. Allowlist: `MV?`, `MV<NN>`/`MV<NN5>` (absolute), `MVDOWN`, `MS?` and the
+  sound-mode commands below. Nothing else.
 * Responses parsed: `MV455` → 45.5, `MV45` → 45.0, `MVMAX 80` → receiver max 80.0.
 * Scale: 0–98 in 0.5 steps; **80 = 0 dB**, so **75 = −5 dB** (application ceiling).
 * ≥ 50 ms spacing between commands.
 * The AVR pushes `MV…` lines when volume changes from any source (remote, knob, other apps) —
   these update the guard's volume state.
 * **Caveat:** many Denon models allow only one control connection on port 23. If another app holds
-  it, PurePlay reports "Volume control unavailable" and refuses volume increases.
+  it, PurePlay reports "Volume control unavailable", refuses volume increases and hides the sound
+  mode. Volume and sound mode share PurePlay's single port-23 connection.
+
+### Sound mode (`MS`)
+
+Source: *Denon FY23-CY2022 AVR control protocol V02* (columns AVR-X2800H / AVR-S970H, the same
+platform generation; Denon has not published a sheet naming the AVR-X1800H that we could find) and
+the AVR-X1800H owner's manual ("Sound mode that can be selected for each input signal", 2-channel
+input). Only modes present in both are offered.
+
+| UI | Command | Confirming report(s) |
+|---|---|---|
+| Stereo | `MSSTEREO` | `MSSTEREO` |
+| Direct | `MSDIRECT` | `MSDIRECT`, `MSDSD DIRECT` |
+| Pure Direct | `MSPURE DIRECT` (sheet: *North America model only*) | `MSPURE DIRECT`, `MSDSD PURE DIRECT` |
+| Auto | `MSAUTO` | `MSAUTO` |
+| Dolby Surround | `MSDOLBY DIGITAL` (Dolby group command) | `…DSUR`, e.g. `MSDOLBY AUDIO-DSUR` |
+| DTS Neural:X | `MSDTS SURROUND` (DTS group command) | `…NEURAL:X` or `…VIRTUAL:X` (receiver's choice) |
+| DTS Virtual:X | — no documented command; shown when reported, not selectable | `…VIRTUAL:X` |
+| Multi Ch Stereo | `MSMCH STEREO` | `MSMCH STEREO` |
+| Rock Arena / Jazz Club / Mono Movie / Matrix / Video Game | `MSROCK ARENA`, `MSJAZZ CLUB`, `MSMONO MOVIE`, `MSMATRIX`, `MSVIDEO GAME` | same text |
+
+* `MS?` → `MS<mode>` (RESPONSE within 200 ms). Changes from any source arrive as unsolicited
+  `MS<mode>` EVENTs (within 5 s), so no polling is used; `MS?` is sent only on (re)connection, when
+  the selector opens, and once if a selection is not confirmed by an event.
+* Rule F of the sheet: on a change the AVR first re-reports the *current* mode, then the new one.
+  PurePlay therefore waits for a report that matches the request (5 s), then asks `MS?` once.
+* Not used: `MSMOVIE`/`MSMUSIC`/`MSGAME` (cycle buttons), `MSLEFT`/`MSRIGHT`, `MSQUICK*`
+  (`MSQUICK…` reports are not treated as modes), `MSVIRTUAL` (AVR-A1H only), Auro/IMAX (not on
+  X2800H/S970H columns).
+* Reports PurePlay cannot map (native decoders such as `MSDOLBY ATMOS`, future values) are shown
+  verbatim and kept raw; processing applied to stereo FLAC is never presented as a source format.
 
 ## Assumptions to verify on hardware
 
@@ -156,3 +188,6 @@ Polling stops when paused/stopped.
 3. `MVMAX` reflects the configured Volume Limit.
 4. Port 23 accepts a connection while HEOS is also connected.
 5. DLNA renderer state transitions on track end are `PLAYING → STOPPED`.
+6. The `MS` commands above behave on the AVR-X1800H as on the CY2022 models (especially
+   `MSPURE DIRECT` outside North America, `MSAUTO` reporting `MSAUTO`, and `MSDOLBY DIGITAL` /
+   `MSDTS SURROUND` upmixing 2-channel PCM).

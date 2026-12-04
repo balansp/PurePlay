@@ -97,10 +97,11 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 No volume slider, equaliser, DSP, transcoding, Bluetooth streaming, analytics, ads, login, cloud,
 Firebase, FFmpeg, WebView, React Native or Flutter. It never powers on the receiver, changes its
-setup (speakers, Audyssey, crossovers, sound modes, limits) or increases volume automatically.
+setup (speakers, Audyssey, crossovers, limits), changes the sound mode without an explicit tap, or
+increases volume automatically.
 
 ## Status
 
 Built and tested in this environment (see [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md)):
-208 automated tests pass; debug APK 41.6 MB (unminified, debuggable); release APK 4.36 MB (R8).
+226 automated tests pass; debug APK 41.6 MB (unminified, debuggable); release APK 4.36 MB (R8).
 **Nothing has been verified against a physical AVR-X1800H or on a physical Android device yet.**

@@ -10,6 +10,9 @@ import com.pureplay.player.domain.safety.GuardResult
 import com.pureplay.player.domain.safety.ReceiverCommand
 import com.pureplay.player.domain.safety.ReceiverSafetyGuard
 import com.pureplay.player.domain.safety.SafetyPolicy
+import com.pureplay.player.domain.soundmode.SoundMode
+import com.pureplay.player.domain.soundmode.SoundModeResult
+import com.pureplay.player.domain.soundmode.SoundModeSync
 import com.pureplay.player.network.MediaUrlPublisher
 import com.pureplay.player.network.ReceiverPorts
 import com.pureplay.player.network.ReceiverSession
@@ -19,6 +22,7 @@ import com.pureplay.player.network.http.MediaHttpServerTest.FileSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -424,5 +428,141 @@ class MockReceiverTest {
         t.load(track(), 0, true)
         val cmd = mock.heosCommands.single { it.startsWith("heos://browse/play_stream") }
         assertTrue(cmd.matches(Regex("heos://browse/play_stream\\?pid=-?\\d+&url=http://127\\.0\\.0\\.1:\\d+/media/[A-Za-z0-9_-]{22}\\.flac")))
+    }
+
+    // ---------------- Sound mode (Denon MS) ----------------
+
+    private suspend fun soundSession(ackMs: Long = 2_000): Pair<ReceiverSession, SoundModeSync> {
+        connect()
+        val s = sessions.last()
+        return s to SoundModeSync(guard, s.soundMode, ackTimeoutMs = ackMs)
+    }
+
+    private val volumeWrites get() = mock.denonCommands.filter { it.startsWith("MV") && it != "MV?" }
+    private val modeWrites get() = mock.denonCommands.filter { it.startsWith("MS") && it != "MS?" }
+
+    @Test
+    fun `current sound mode is queried and parsed without changing it`() = runBlocking {
+        mock.soundMode = "DOLBY AUDIO-DSUR"
+        val (s, sync) = soundSession()
+        assertEquals("DOLBY AUDIO-DSUR", sync.refresh())
+        assertEquals("DOLBY AUDIO-DSUR", s.soundMode.value)
+        assertEquals(SoundMode.DOLBY_SURROUND, SoundMode.fromRaw(s.soundMode.value))
+        assertEquals(listOf("MS?"), mock.denonCommands.filter { it.startsWith("MS") })
+    }
+
+    @Test
+    fun `selection is confirmed by the receiver event and never touches volume`() = runBlocking {
+        val (s, sync) = soundSession()
+        sync.refresh()
+        val r = sync.select(SoundMode.DOLBY_SURROUND)
+        assertEquals(SoundModeResult.Confirmed("DOLBY AUDIO-DSUR"), r)
+        assertEquals("DOLBY AUDIO-DSUR", s.soundMode.value)
+        assertEquals(listOf("MSDOLBY DIGITAL"), modeWrites)
+        assertTrue(volumeWrites.isEmpty())
+        assertEquals(30.0, mock.volume, 0.0)
+        assertNull(sync.pending.value)
+    }
+
+    @Test
+    fun `dts surround is confirmed by whichever dts upmixer the receiver applies`() = runBlocking {
+        mock.dtsUpmix = "VIRTUAL:X"
+        val (s, sync) = soundSession()
+        sync.refresh()
+        assertTrue(sync.select(SoundMode.DTS_NEURAL_X) is SoundModeResult.Confirmed)
+        assertEquals(SoundMode.DTS_VIRTUAL_X, SoundMode.fromRaw(s.soundMode.value))
+    }
+
+    @Test
+    fun `refused mode fails gracefully and shows the receiver's actual mode`() = runBlocking {
+        mock.refusedSoundModes += "PURE DIRECT"
+        val (s, sync) = soundSession(ackMs = 300)
+        sync.refresh()
+        val r = sync.select(SoundMode.PURE_DIRECT)
+        assertTrue(r is SoundModeResult.Failed && r.reason.contains("receiver reports Stereo"))
+        assertEquals("STEREO", s.soundMode.value)
+        assertEquals(listOf("MSPURE DIRECT"), modeWrites) // never retried or restored
+        assertEquals(sync.error.value, (r as SoundModeResult.Failed).reason)
+    }
+
+    @Test
+    fun `missing event falls back to one MS query for acknowledgement`() = runBlocking {
+        mock.soundModeEventsSilent = true
+        val (_, sync) = soundSession(ackMs = 300)
+        sync.refresh()
+        assertEquals(SoundModeResult.Confirmed("JAZZ CLUB"), sync.select(SoundMode.JAZZ_CLUB))
+        assertEquals(2, mock.denonCommands.count { it == "MS?" })
+    }
+
+    @Test
+    fun `command timeout without any receiver response fails cleanly`() = runBlocking {
+        guard = ReceiverSafetyGuard(SafetyPolicy(maxCommandsPerSecond = 200, commandTimeoutMs = 1_000, maxQueryRetries = 0))
+        val (_, sync) = soundSession(ackMs = 200)
+        sync.refresh()
+        mock.denonSilent = true
+        val r = sync.select(SoundMode.MATRIX)
+        assertEquals(SoundModeResult.Failed("No response from receiver"), r)
+        assertNull(sync.pending.value)
+    }
+
+    @Test
+    fun `external changes from the remote are reported including unknown modes`() = runBlocking {
+        val (s, sync) = soundSession()
+        sync.refresh()
+        mock.externalSoundModeChange("ROCK ARENA")
+        eventually { s.soundMode.value == "ROCK ARENA" }
+        mock.externalSoundModeChange("DOLBY ATMOS")
+        eventually { s.soundMode.value == "DOLBY ATMOS" }
+        assertNull(SoundMode.fromRaw("DOLBY ATMOS"))
+        assertEquals("DOLBY ATMOS", SoundMode.label(s.soundMode.value)) // raw kept, never mapped to a guess
+        assertTrue(modeWrites.isEmpty())
+    }
+
+    @Test
+    fun `rapid selections send one command and later ones are dropped`() = runBlocking {
+        val (_, sync) = soundSession()
+        sync.refresh()
+        val a = async { sync.select(SoundMode.MATRIX) }
+        val b = async { sync.select(SoundMode.ROCK_ARENA) }
+        val results = listOf(a.await(), b.await())
+        assertTrue(SoundModeResult.Busy in results)
+        assertEquals(1, modeWrites.size)
+        // Still inside the guard's 1 s window: dropped, not queued.
+        val c = sync.select(SoundMode.JAZZ_CLUB)
+        assertTrue(c is SoundModeResult.Failed && c.reason.contains("rate limited"))
+        assertEquals(1, modeWrites.size)
+    }
+
+    @Test
+    fun `disconnection clears the mode and reconnection only reads it`() = runBlocking {
+        val (s, sync) = soundSession()
+        sync.refresh()
+        mock.dropConnections()
+        eventually { s.soundMode.value == null }
+        assertEquals(SoundModeResult.Failed("Sound mode unavailable"), sync.select(SoundMode.STEREO))
+        guard.endSession()
+        assertTrue(guard.execute(ReceiverCommand.SetSoundMode(SoundMode.MATRIX)) is GuardResult.Rejected)
+        val (s2, sync2) = soundSession()
+        assertEquals("STEREO", sync2.refresh())
+        assertEquals("STEREO", s2.soundMode.value)
+        assertTrue(modeWrites.isEmpty())
+        assertTrue(volumeWrites.isEmpty())
+    }
+
+    @Test
+    fun `sound mode change leaves lossless playback untouched`() = runBlocking {
+        val (t, _) = connect()
+        val sync = SoundModeSync(guard, sessions.last().soundMode)
+        val tr = track()
+        t.load(tr, 0, true)
+        eventually { mock.transportState == "PLAYING" }
+        val dlnaBefore = mock.dlnaActions.toList()
+        sync.refresh()
+        assertTrue(sync.select(SoundMode.MULTI_CH_STEREO) is SoundModeResult.Confirmed)
+        assertEquals("PLAYING", mock.transportState)
+        assertEquals(dlnaBefore, mock.dlnaActions.toList().take(dlnaBefore.size))
+        assertTrue(mock.dlnaActions.drop(dlnaBefore.size).none { it == "SetAVTransportURI" || it == "Stop" || it == "Play" })
+        assertEquals(sha(File(tr.uri)), mock.lastDownloadSha256)
+        assertTrue(volumeWrites.isEmpty())
     }
 }

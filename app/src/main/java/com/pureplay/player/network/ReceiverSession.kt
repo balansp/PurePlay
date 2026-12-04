@@ -21,6 +21,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.IOException
 
@@ -62,6 +65,10 @@ class ReceiverSession(
 
     override val absoluteVolumeAvailable: Boolean get() = denon?.isConnected == true
 
+    /** Receiver-confirmed sound mode (raw MS report); null when unknown or the Denon channel is lost. */
+    private val _soundMode = MutableStateFlow<String?>(null)
+    val soundMode: StateFlow<String?> = _soundMode.asStateFlow()
+
     /** Opens protocol connections. Throws if no playback transport is available. */
     suspend fun open() {
         device.avTransportControlUrl?.let { dlna = DlnaClient(it, device.connectionManagerControlUrl) }
@@ -89,7 +96,8 @@ class ReceiverSession(
                     when (st) {
                         is DenonStatus.MasterVolume -> if (client.isConnected) guard.observeVolume(st.absolute)
                         is DenonStatus.MaxVolume -> guard.observeMaxVolume(st.absolute)
-                        DenonStatus.Disconnected -> guard.invalidateVolume()
+                        is DenonStatus.SoundModeReport -> if (client.isConnected) _soundMode.value = st.raw
+                        DenonStatus.Disconnected -> { guard.invalidateVolume(); _soundMode.value = null }
                         is DenonStatus.Other -> Unit
                     }
                 }
@@ -106,6 +114,7 @@ class ReceiverSession(
         is ApprovedCommand.Transport -> transport(command.command)
         is ApprovedCommand.Query -> query(command.command)
         is ApprovedCommand.AbsoluteVolume -> requireDenon().setVolume(command.write.targetAbsolute)
+        is ApprovedCommand.SetSoundMode -> requireDenon().setSoundMode(command.parameter)
         ApprovedCommand.StepDown -> {
             val d = denon
             if (d != null && d.isConnected) d.volumeDown()
@@ -129,6 +138,7 @@ class ReceiverSession(
 
     private suspend fun query(cmd: ReceiverCommand): Any? = when (cmd) {
         ReceiverCommand.QueryVolume -> requireDenon().queryVolume().also { guard.observeVolume(it) }
+        ReceiverCommand.QuerySoundMode -> requireDenon().querySoundMode().also { _soundMode.value = it }
         ReceiverCommand.QueryPosition -> dlna?.getPositionInfo() ?: throw UnsupportedOperationException("Position via HEOS events only")
         ReceiverCommand.QueryTransportState -> dlna?.getTransportInfo()?.state
             ?: requireHeos().send(HeosCommands.getPlayState(requirePid())).attributes["state"]
@@ -142,6 +152,7 @@ class ReceiverSession(
     fun close() {
         heos?.close(); heos = null
         denon?.close(); denon = null
+        _soundMode.value = null
         dlna = null
         scope.cancel()
     }

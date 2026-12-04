@@ -1,6 +1,7 @@
 package com.pureplay.player.network.denon
 
 import com.pureplay.player.domain.safety.DenonVolumeScale
+import com.pureplay.player.domain.soundmode.SoundMode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +27,8 @@ import java.net.Socket
 sealed interface DenonStatus {
     data class MasterVolume(val absolute: Double) : DenonStatus
     data class MaxVolume(val absolute: Double) : DenonStatus
+    /** Surround mode report ("MS<mode>"), kept verbatim; see [SoundMode.fromRaw]. */
+    data class SoundModeReport(val raw: String) : DenonStatus
     data class Other(val raw: String) : DenonStatus
     /** Connection closed. Delivered on the same ordered stream so no status line can follow it unnoticed. */
     data object Disconnected : DenonStatus
@@ -40,17 +43,20 @@ sealed interface DenonStatus {
             if (l.startsWith("MV")) {
                 return DenonVolumeScale.decode(l.removePrefix("MV"))?.let { MasterVolume(it) } ?: Other(l)
             }
+            // MSQUICK* is Quick Select, not a sound mode.
+            if (l.startsWith("MS") && !l.startsWith("MSQUICK") && l.length > 2) return SoundModeReport(l.substring(2).trim())
             return Other(l)
         }
     }
 }
 
 /**
- * Denon AVR control protocol (TCP 23, CR-terminated ASCII), restricted to master-volume
- * commands. Allowlist: "MV?", "MV<abs>", "MVDOWN". No power, input, sound-mode, speaker,
- * Audyssey, limit or setup commands can be produced by this class.
+ * Denon AVR control protocol (TCP 23, CR-terminated ASCII). Allowlist: "MV?", "MV<abs>",
+ * "MVDOWN", "MS?" and "MS<mode>" for the documented modes in [SoundMode.COMMANDS]. No power,
+ * input, speaker, Audyssey, limit or setup commands can be produced by this class.
  *
- * Note: many Denon models accept only one control connection at a time.
+ * Note: many Denon models accept only one control connection at a time, so volume and sound
+ * mode share this single connection.
  */
 class DenonControlClient(
     private val host: String,
@@ -63,6 +69,7 @@ class DenonControlClient(
     private var socket: Socket? = null
     private var output: OutputStream? = null
     @Volatile private var awaitingVolume: CompletableDeferred<Double>? = null
+    @Volatile private var awaitingSoundMode: CompletableDeferred<String>? = null
     private var lastSendAt = 0L
 
     private val _status = MutableSharedFlow<DenonStatus>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -92,6 +99,7 @@ class DenonControlClient(
         } catch (_: IOException) {
         } finally {
             awaitingVolume?.completeExceptionally(IOException("Denon control connection closed"))
+            awaitingSoundMode?.completeExceptionally(IOException("Denon control connection closed"))
             runCatching { socket?.close() }
             socket = null; output = null
             _status.tryEmit(DenonStatus.Disconnected)
@@ -101,6 +109,7 @@ class DenonControlClient(
     private fun dispatch(line: String) {
         val st = DenonStatus.parse(line)
         if (st is DenonStatus.MasterVolume) awaitingVolume?.complete(st.absolute)
+        if (st is DenonStatus.SoundModeReport) awaitingSoundMode?.complete(st.raw)
         _status.tryEmit(st)
     }
 
@@ -121,8 +130,26 @@ class DenonControlClient(
 
     suspend fun volumeDown() = mutex.withLock { write("MVDOWN") }
 
+    /** Queries the surround mode; returns the receiver's report verbatim (text after "MS"). */
+    suspend fun querySoundMode(): String = mutex.withLock {
+        val d = CompletableDeferred<String>()
+        awaitingSoundMode = d
+        try {
+            write("MS?")
+            withTimeout(responseTimeoutMs) { d.await() }
+        } finally {
+            awaitingSoundMode = null
+        }
+    }
+
+    /** Sends one allowlisted sound mode. Callers must be the safety guard; confirmation arrives as an MS event. */
+    suspend fun setSoundMode(parameter: String) = mutex.withLock { write("MS$parameter") }
+
     private suspend fun write(command: String) {
-        require(command == "MV?" || command == "MVDOWN" || ABS.matches(command)) { "Denon command not allowlisted" }
+        require(
+            command == "MV?" || command == "MVDOWN" || ABS.matches(command) ||
+                command == "MS?" || (command.startsWith("MS") && command.substring(2) in SoundMode.COMMANDS),
+        ) { "Denon command not allowlisted" }
         val out = output ?: throw IOException("Not connected")
         // Denon recommends spacing commands; keep at least 50 ms between sends.
         val wait = 50 - (System.currentTimeMillis() - lastSendAt)

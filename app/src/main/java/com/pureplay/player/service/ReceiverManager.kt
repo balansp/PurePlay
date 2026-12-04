@@ -28,6 +28,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import com.pureplay.player.domain.soundmode.SoundMode
+import com.pureplay.player.domain.soundmode.SoundModeResult
+import com.pureplay.player.domain.soundmode.SoundModeStatus
+import com.pureplay.player.domain.soundmode.SoundModeSync
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -59,6 +64,8 @@ class ReceiverManager @Inject constructor(
     private val mutex = Mutex()
     private var session: ReceiverSession? = null
     private var sessionJob: Job? = null
+    private var soundModeJob: Job? = null
+    private var soundModeSync: SoundModeSync? = null
     private var userDisconnected = false
 
     private val _state = MutableStateFlow(ReceiverState())
@@ -145,6 +152,20 @@ class ReceiverManager @Inject constructor(
 
     val isRemoteActive: Boolean get() = guard.isSessionActive
 
+    /**
+     * Explicit user selection. Returns null once the receiver confirms, otherwise a short reason.
+     * Concurrent requests while one is pending are dropped.
+     */
+    suspend fun selectSoundMode(mode: SoundMode): String? = when (val r = soundModeSync?.select(mode)) {
+        null -> "Receiver not connected"
+        is SoundModeResult.Confirmed -> null
+        SoundModeResult.Busy -> "Sound mode change in progress"
+        is SoundModeResult.Failed -> r.reason
+    }
+
+    /** Read-only refresh (MS?), e.g. when the selector opens. Never changes the mode. */
+    suspend fun refreshSoundMode() { soundModeSync?.refresh() }
+
     private suspend fun openSession(device: ReceiverDevice, authorised: ReceiverDevice) {
         closeSession()
         _state.value = ReceiverState(connection = ConnectionState.CONNECTING, device = device)
@@ -180,6 +201,19 @@ class ReceiverManager @Inject constructor(
         sessionJob = scope.launch {
             s.events.collect { e ->
                 if (e is SessionEvent.Disconnected) onConnectionLost(device, authorised)
+            }
+        }
+        if (s.absoluteVolumeAvailable) {
+            val sync = SoundModeSync(guard, s.soundMode)
+            soundModeSync = sync
+            soundModeJob = scope.launch {
+                launch {
+                    // Receiver events (remote, official app, input changes) and our own confirmations.
+                    combine(s.soundMode, sync.pending, sync.error) { raw, pending, error -> SoundModeStatus(raw, pending, error) }
+                        .collect { st -> if (session === s) _state.update { it.copy(soundMode = st) } }
+                }
+                // Read the current mode on (re)connection. Never sets one.
+                sync.refresh()
             }
         }
     }
@@ -219,6 +253,9 @@ class ReceiverManager @Inject constructor(
     private fun closeSession() {
         sessionJob?.cancel()
         sessionJob = null
+        soundModeJob?.cancel()
+        soundModeJob = null
+        soundModeSync = null
         guard.endSession()
         session?.close()
         session = null

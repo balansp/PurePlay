@@ -48,9 +48,16 @@ class MockReceiver(
     @Volatile var heosMalformedNext = false
     @Volatile var dlnaDelayMs = 0L
     @Volatile var denonSilent = false
+    /** Applies MS changes but sends no MS event (forces the MS? fallback). */
+    @Volatile var soundModeEventsSilent = false
+    /** MS parameters this simulated input/speaker setup refuses (the AVR only re-reports the current mode). */
+    val refusedSoundModes = java.util.concurrent.CopyOnWriteArraySet<String>()
+    /** Mode the AVR picks for "DTS SURROUND" on PCM: Neural:X, or Virtual:X without height speakers. */
+    @Volatile var dtsUpmix = "NEURAL:X"
 
     // --- Simulated state ---
     @Volatile var volume: Double = initialVolume
+    @Volatile var soundMode = "STEREO"
     @Volatile var transportState = "NO_MEDIA_PRESENT"
     @Volatile var currentUri: String? = null
     @Volatile var positionMs = 0L
@@ -136,6 +143,8 @@ class MockReceiver(
                     cmd == "MV?" -> { reply(s, "MV" + enc(volume)); reply(s, "MVMAX " + enc(receiverMaxVolume)) }
                     cmd == "MVDOWN" -> applyVolume(volume - 0.5)
                     cmd == "MVUP" -> applyVolume(volume + 0.5)
+                    cmd == "MS?" -> reply(s, "MS$soundMode")
+                    cmd.startsWith("MS") -> applySoundMode(cmd.removePrefix("MS"))
                     cmd.startsWith("MV") -> cmd.removePrefix("MV").let { v ->
                         val target = if (v.length == 3) v.substring(0, 2).toInt() + 0.5 else v.toInt().toDouble()
                         applyVolume(target)
@@ -150,6 +159,24 @@ class MockReceiver(
         volume = v.coerceIn(0.0, receiverMaxVolume)
         denonClients.forEach { reply(it, "MV" + enc(volume)) }
         broadcastHeos("""{"heos":{"command":"event/player_volume_changed","message":"pid=$pid&level=${volume.toInt()}&mute=off"}}""")
+    }
+
+    /** Denon rule F: the current mode is reported first, then the new one. Reports use decoder names. */
+    private fun applySoundMode(param: String) {
+        denonClients.forEach { reply(it, "MS$soundMode") }
+        if (param in refusedSoundModes) return
+        soundMode = when (param) {
+            "DOLBY DIGITAL" -> "DOLBY AUDIO-DSUR"
+            "DTS SURROUND" -> dtsUpmix
+            else -> param
+        }
+        if (!soundModeEventsSilent) denonClients.forEach { reply(it, "MS$soundMode") }
+    }
+
+    /** Sound mode changed with the physical remote / official app (an unsolicited EVENT). */
+    fun externalSoundModeChange(raw: String) {
+        soundMode = raw
+        denonClients.forEach { reply(it, "MS$raw") }
     }
 
     /** Volume changed by the physical remote. */

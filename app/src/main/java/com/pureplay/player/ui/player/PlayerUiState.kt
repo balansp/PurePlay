@@ -5,6 +5,7 @@ import com.pureplay.player.domain.model.RepeatMode
 import com.pureplay.player.domain.model.ShuffleMode
 import com.pureplay.player.domain.model.Track
 import com.pureplay.player.domain.playlist.PlaylistRow
+import com.pureplay.player.domain.soundmode.SoundModeStatus
 
 /** Immutable state rendered by [PlayerScreen]. */
 data class PlayerUiState(
@@ -22,6 +23,8 @@ data class PlayerUiState(
     val errorMessage: String? = null,
     val canPreviousFolder: Boolean = false,
     val canNextFolder: Boolean = false,
+    /** Receiver sound mode; null hides the row (local playback, no receiver or no Denon control channel). */
+    val soundMode: SoundModeStatus? = null,
 )
 
 /** All user intents from the main player. */
@@ -39,4 +42,5 @@ data class PlayerActions(
     val onAudioInfo: () -> Unit = {},
     val onPreviousFolder: () -> Unit = {},
     val onNextFolder: () -> Unit = {},
+    val onSoundMode: () -> Unit = {},
 )

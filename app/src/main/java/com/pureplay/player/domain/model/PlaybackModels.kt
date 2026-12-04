@@ -66,4 +66,6 @@ data class ReceiverState(
     val identityVerified: Boolean = false,
     val message: String? = null,
     val reportedInputSignal: String? = null,
+    /** Receiver sound mode; null when there is no Denon control channel (or no receiver). */
+    val soundMode: com.pureplay.player.domain.soundmode.SoundModeStatus? = null,
 )

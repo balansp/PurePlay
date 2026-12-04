@@ -35,6 +35,7 @@ import com.pureplay.player.ui.folders.FolderBrowserActions
 import com.pureplay.player.ui.folders.FolderBrowserScreen
 import com.pureplay.player.ui.folders.FolderBrowserViewModel
 import com.pureplay.player.ui.player.AudioInfoDialog
+import com.pureplay.player.ui.player.SoundModeDialog
 import com.pureplay.player.ui.player.PlayerScreen
 import com.pureplay.player.ui.player.PlayerViewModel
 import com.pureplay.player.ui.theme.PurePlayTheme
@@ -117,6 +118,7 @@ private fun PurePlayRoot(playerViewModel: PlayerViewModel) {
     var showBrowser by rememberSaveable { mutableStateOf(false) }
     var showDevices by rememberSaveable { mutableStateOf(false) }
     var showInfo by rememberSaveable { mutableStateOf(false) }
+    var showSoundModes by rememberSaveable { mutableStateOf(false) }
 
     val state by playerViewModel.uiState.collectAsStateWithLifecycle()
     val volumeOverlay by playerViewModel.volumeOverlay.collectAsStateWithLifecycle()
@@ -158,6 +160,7 @@ private fun PurePlayRoot(playerViewModel: PlayerViewModel) {
             onFolders = { showBrowser = true },
             onDevices = { showDevices = true },
             onAudioInfo = { showInfo = true },
+            onSoundMode = { showSoundModes = true },
         ),
         volumeOverlay = volumeOverlay,
     )
@@ -178,6 +181,15 @@ private fun PurePlayRoot(playerViewModel: PlayerViewModel) {
             onUseLocal = { vm.useLocal() },
             onDismiss = { showDevices = false },
         )
+    }
+
+    if (showSoundModes) {
+        val sm = state.soundMode
+        if (sm == null) showSoundModes = false // receiver gone: nothing to select
+        else {
+            LaunchedEffect(Unit) { playerViewModel.refreshSoundMode() }
+            SoundModeDialog(sm, onSelect = { m -> playerViewModel.selectSoundMode(m) { showSoundModes = false } }, onDismiss = { showSoundModes = false })
+        }
     }
 
     if (showInfo) {

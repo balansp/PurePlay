@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -79,6 +80,7 @@ import coil3.compose.SubcomposeAsyncImage
 import com.pureplay.player.domain.model.ConnectionState
 import com.pureplay.player.domain.model.RepeatMode
 import com.pureplay.player.domain.model.ShuffleMode
+import com.pureplay.player.domain.soundmode.SoundModeStatus
 import com.pureplay.player.ui.components.AudioLabels
 import com.pureplay.player.ui.components.EmbeddedArtwork
 import com.pureplay.player.ui.playlist.PlaylistView
@@ -102,6 +104,7 @@ object PlayerTags {
     const val SEEK_BAR = "seek_bar"
     const val ELAPSED = "elapsed"
     const val QUALITY = "quality"
+    const val SOUND_MODE = "sound_mode"
 }
 
 /**
@@ -290,7 +293,10 @@ private fun TrackInfo(state: PlayerUiState, actions: PlayerActions) {
     val track = state.track
     // Previous Folder | centred track information | Next Folder. The text column takes the space
     // between the 48 dp buttons, so long titles ellipsize instead of overlapping them.
-    Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    // With the sound mode row, 12 dp remain below it for the seek bar's expanded touch zone, so no
+    // touch targets overlap. The space comes from the artwork region's free area, not the artwork.
+    val soundMode = state.soundMode
+    Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = if (soundMode != null) 12.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
     FolderNavButton(PureIcons.PreviousFolder, "Previous folder", state.canPreviousFolder, actions.onPreviousFolder, PlayerTags.PREVIOUS_FOLDER)
     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
@@ -316,12 +322,37 @@ private fun TrackInfo(state: PlayerUiState, actions: PlayerActions) {
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
+        if (soundMode != null) SoundModeRow(soundMode, actions.onSoundMode)
         state.errorMessage?.let {
             Spacer(Modifier.height(4.dp))
             Text(it, fontSize = 13.sp, color = PureColors.TextPrimary, maxLines = 2, textAlign = TextAlign.Center)
         }
     }
     FolderNavButton(PureIcons.NextFolder, "Next folder", state.canNextFolder, actions.onNextFolder, PlayerTags.NEXT_FOLDER)
+    }
+}
+
+/** "[audio] Stereo [v]": receiver-confirmed mode with a real 48 dp touch target. */
+@Composable
+private fun SoundModeRow(status: SoundModeStatus, onClick: () -> Unit) {
+    val enabled = status.canSelect
+    val tint = if (enabled) PureColors.TextSecondary else PureColors.Disabled
+    Row(
+        Modifier
+            .heightIn(min = 48.dp)
+            .testTag(PlayerTags.SOUND_MODE)
+            .clickable(enabled = enabled, onClickLabel = "Change sound mode", role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "Receiver sound mode: ${status.label ?: "unknown"}"
+            }
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(PureIcons.Waveform, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(status.label ?: "Sound mode —", fontSize = 12.sp, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.width(4.dp))
+        Icon(PureIcons.ChevronDown, contentDescription = null, tint = tint, modifier = Modifier.size(12.dp))
     }
 }
 

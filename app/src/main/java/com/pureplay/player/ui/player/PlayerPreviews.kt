@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.Alignment
+import com.pureplay.player.domain.soundmode.SoundModeStatus
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -26,7 +29,27 @@ val PreviewPlayerState = PlayerUiState(
     rows = PlaylistRows.build(SampleLibrary.tracks),
     canPreviousFolder = true,
     canNextFolder = false,
+    soundMode = SoundModeStatus(raw = "STEREO"),
 )
+
+/** Main player beside the open sound-mode selector (as shown over the player). */
+@Composable
+fun PlayerAndSoundModeSideBySide(state: PlayerUiState = PreviewPlayerState) {
+    PurePlayTheme {
+        Row(Modifier.background(PureColors.Divider), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Box(Modifier.width(390.dp)) {
+                PlayerScreen(state, PlayerActions(), artworkContent = { m -> ArtworkPlaceholder(m) })
+            }
+            Box(Modifier.width(390.dp).fillMaxHeight().background(PureColors.Background), contentAlignment = Alignment.Center) {
+                SoundModeSelector(state.soundMode ?: SoundModeStatus(), onSelect = {})
+            }
+        }
+    }
+}
+
+@Preview(name = "Player + sound mode selector", widthDp = 782, heightDp = 844, showBackground = true, backgroundColor = 0xFF101010)
+@Composable
+private fun PlayerAndSoundModePreview() = PlayerAndSoundModeSideBySide()
 
 @Composable
 fun PlayerAndPlaylistSideBySide(state: PlayerUiState = PreviewPlayerState, volumeOverlay: VolumeOverlayState = VolumeOverlayState()) {

@@ -14,6 +14,9 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.captureToImage
@@ -34,6 +37,11 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.pureplay.player.domain.model.ConnectionState
+import com.pureplay.player.domain.model.PlaybackState
+import com.pureplay.player.domain.model.ReceiverState
+import com.pureplay.player.domain.model.TransportKind
+import com.pureplay.player.domain.playback.ControllerState
+import com.pureplay.player.ui.player.PlayerViewModel
 import com.pureplay.player.domain.model.RepeatMode
 import com.pureplay.player.domain.model.ShuffleMode
 import com.pureplay.player.domain.playlist.PlaylistRows
@@ -43,6 +51,9 @@ import com.pureplay.player.ui.player.PlayerActions
 import com.pureplay.player.ui.player.PlayerAndPlaylistSideBySide
 import com.pureplay.player.ui.player.PlayerScreen
 import com.pureplay.player.ui.player.PlayerTags
+import com.pureplay.player.ui.player.SoundModeSelector
+import com.pureplay.player.domain.soundmode.SoundMode
+import com.pureplay.player.domain.soundmode.SoundModeStatus
 import com.pureplay.player.ui.player.PlayerUiState
 import com.pureplay.player.ui.player.PreviewPlayerState
 import com.pureplay.player.ui.theme.PurePlayTheme
@@ -84,6 +95,7 @@ class PlayerScreenTest {
                         onSeek = { log += "seek" },
                         onPreviousFolder = { log += "prevFolder" },
                         onNextFolder = { log += "nextFolder" },
+                        onSoundMode = { log += "soundMode" },
                     ),
                     playlistVisible = playlistVisible,
                     artworkContent = { m -> ArtworkPlaceholder(m) },
@@ -224,5 +236,77 @@ class PlayerScreenTest {
         // Five playback controls unchanged.
         listOf(PlayerTags.SHUFFLE, PlayerTags.PREVIOUS, PlayerTags.PLAY_PAUSE, PlayerTags.NEXT, PlayerTags.REPEAT)
             .forEach { rule.onNodeWithTag(it).assertIsDisplayed() }
+    }
+
+    @Test
+    fun soundModeRowShowsReceiverConfirmedModeAndOpensSelector() {
+        launch()
+        rule.onNodeWithTag(PlayerTags.SOUND_MODE).assertIsDisplayed().assertIsEnabled()
+            .assertHeightIsEqualTo(48.dp) // touch target
+        rule.onNodeWithText("Stereo", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag(PlayerTags.SOUND_MODE).performClick()
+        assertEquals(listOf("soundMode"), log)
+        // Folder navigation buttons stay beside the track information.
+        rule.onNodeWithTag(PlayerTags.PREVIOUS_FOLDER).assertIsDisplayed()
+        rule.onNodeWithTag(PlayerTags.NEXT_FOLDER).assertIsDisplayed()
+    }
+
+    @Test
+    fun soundModeRowIsHiddenWithoutReceiverAndDisabledWhileUnknown() {
+        var status by mutableStateOf<SoundModeStatus?>(null)
+        rule.setContent {
+            PurePlayTheme {
+                PlayerScreen(PreviewPlayerState.copy(soundMode = status), PlayerActions(onSoundMode = { log += "soundMode" }),
+                    artworkContent = { m -> ArtworkPlaceholder(m) })
+            }
+        }
+        rule.onNodeWithTag(PlayerTags.SOUND_MODE).assertDoesNotExist()
+        val artwork = rule.onNodeWithTag(PlayerTags.ARTWORK).getUnclippedBoundsInRoot()
+        status = SoundModeStatus()
+        rule.onNodeWithTag(PlayerTags.SOUND_MODE).assertIsNotEnabled()
+        rule.onNodeWithText("Sound mode —", useUnmergedTree = true).assertIsDisplayed()
+        // Artwork keeps its size and place; touch targets of quality line, sound mode and seek bar never overlap.
+        assertEquals(artwork, rule.onNodeWithTag(PlayerTags.ARTWORK).getUnclippedBoundsInRoot())
+        val quality = rule.onNodeWithTag(PlayerTags.QUALITY).getUnclippedBoundsInRoot()
+        val row = rule.onNodeWithTag(PlayerTags.SOUND_MODE).getUnclippedBoundsInRoot()
+        val seek = rule.onNodeWithTag(PlayerTags.SEEK_BAR).getUnclippedBoundsInRoot()
+        assertTrue("$quality / $row", quality.bottom <= row.top)
+        assertTrue("$row / $seek", row.bottom <= seek.top)
+        status = SoundModeStatus(raw = "STEREO", pending = SoundMode.MATRIX)
+        rule.onNodeWithTag(PlayerTags.SOUND_MODE).assertIsNotEnabled()
+        assertTrue(log.isEmpty())
+    }
+
+    @Test
+    fun selectorMarksConfirmedModeAndSendsOnlyTheTappedSelectableMode() {
+        val picked = mutableListOf<SoundMode>()
+        var status by mutableStateOf(SoundModeStatus(raw = "DOLBY AUDIO-DSUR"))
+        rule.setContent { PurePlayTheme { SoundModeSelector(status, onSelect = { picked += it }) } }
+        rule.onNodeWithTag("sound_mode:DOLBY_SURROUND").assertIsSelected()
+        rule.onNodeWithTag("sound_mode:STEREO").assertIsNotSelected()
+        rule.onNodeWithTag("sound_mode:DTS_VIRTUAL_X").assertIsNotEnabled()
+        rule.onNodeWithTag("sound_mode:MATRIX").performClick()
+        assertEquals(listOf(SoundMode.MATRIX), picked)
+        // While the receiver has not confirmed, nothing else can be sent.
+        status = status.copy(pending = SoundMode.MATRIX)
+        rule.onNodeWithTag("sound_mode:STEREO").assertIsNotEnabled()
+        rule.onNodeWithTag("sound_mode:STEREO").performClick()
+        assertEquals(listOf(SoundMode.MATRIX), picked)
+        status = SoundModeStatus(raw = "DOLBY AUDIO-DSUR", error = "Matrix not applied; receiver reports Dolby Surround")
+        rule.onNodeWithTag("sound_mode_error", useUnmergedTree = true).assertIsDisplayed()
+        // Unknown report: shown verbatim, nothing ticked.
+        status = SoundModeStatus(raw = "MPEG-H")
+        rule.onNodeWithText("MPEG-H").assertIsDisplayed()
+        rule.onNodeWithTag("sound_mode:STEREO").assertIsNotSelected()
+    }
+
+    @Test
+    fun soundModeIsOnlyExposedWhileTheReceiverIsTheOutput() {
+        val sm = SoundModeStatus(raw = "STEREO")
+        val connected = ReceiverState(connection = ConnectionState.CONNECTED, soundMode = sm)
+        val remote = ControllerState(playback = PlaybackState(transport = TransportKind.DLNA))
+        assertEquals(sm, PlayerViewModel.toUi(remote, connected, emptyList()).soundMode)
+        assertEquals(null, PlayerViewModel.toUi(ControllerState(), connected, emptyList()).soundMode)
+        assertEquals(null, PlayerViewModel.toUi(remote, connected.copy(connection = ConnectionState.DISCONNECTED), emptyList()).soundMode)
     }
 }

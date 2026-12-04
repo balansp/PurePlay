@@ -164,6 +164,10 @@ class DlnaAndDiscoveryTest {
         assertEquals(DenonStatus.MaxVolume(85.5), DenonStatus.parse("MVMAX 855"))
         assertTrue(DenonStatus.parse("MVgarbage") is DenonStatus.Other)
         assertTrue(DenonStatus.parse("PWON") is DenonStatus.Other)
+        assertEquals(DenonStatus.SoundModeReport("STEREO"), DenonStatus.parse("MSSTEREO"))
+        assertEquals(DenonStatus.SoundModeReport("DOLBY AUDIO-DSUR"), DenonStatus.parse("MSDOLBY AUDIO-DSUR"))
+        assertTrue(DenonStatus.parse("MSQUICK1") is DenonStatus.Other)
+        assertTrue(DenonStatus.parse("MS") is DenonStatus.Other)
     }
 
     @Test

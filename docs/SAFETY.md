@@ -17,9 +17,22 @@ private to the session. UI, MediaSession, hardware keys and `RemoteTransport` al
 ### Command model (allowlist by construction)
 
 `LoadMedia`, `Play`, `Pause`, `Stop`, `Seek`, `QueryTransportState`, `QueryPosition`,
-`QueryVolume`, `VolumeStep(up)`. There is no type for power, input, sound mode, speaker
-configuration, Audyssey, channel levels, subwoofer, crossover, bass management, volume-limit
-settings, firmware or factory reset — those operations cannot be expressed.
+`QueryVolume`, `VolumeStep(up)`, `QuerySoundMode`, `SetSoundMode(mode)`. There is no type for
+power, input, speaker configuration, Audyssey, channel levels, subwoofer, crossover, bass
+management, amplifier assignment, volume-limit settings, firmware or factory reset — those
+operations cannot be expressed.
+
+### Sound mode rules
+
+* `SetSoundMode` exists only for an explicit user tap in the selector. Nothing calls it on connect,
+  reconnect, track or folder transitions, and a previous mode is never restored.
+* Only the documented `MS` parameters in `SoundMode.COMMANDS` pass validation (and the Denon client
+  re-checks the allowlist before writing). Modes without a documented command are rejected.
+* Requires a verified session and a connected Denon control channel; dropped after `endSession`.
+* At most one change per second (faster requests are rejected, never queued), never retried
+  (a resend could switch twice), one change in flight at a time (`SoundModeSync`).
+* No volume command is part of a sound-mode change, even though modes can change perceived
+  loudness and bass/subwoofer output; PurePlay does not compensate.
 
 ### Volume rules
 
@@ -65,7 +78,8 @@ key presses still go `MainActivity.onKeyDown → PlayerViewModel.onVolumeKey →
 
 PurePlay never sends anything that changes firmware, factory settings, speaker impedance,
 amplifier assignment, speaker configuration, crossovers, Audyssey, channel gains, subwoofer
-levels, sound modes, bass management or volume-limit settings. It never powers the receiver on.
+levels, bass management or volume-limit settings. Sound mode changes only on an explicit user
+selection (see above). It never powers the receiver on.
 
 ## Reconnection behaviour
 

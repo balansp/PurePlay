@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.pureplay.player.ui.player.PlayerAndPlaylistSideBySide
+import com.pureplay.player.ui.player.PlayerAndSoundModeSideBySide
 import com.pureplay.player.ui.player.PreviewPlayerState
 import com.pureplay.player.ui.player.VolumeOverlayState
 import org.junit.Assert.assertTrue
@@ -37,6 +38,9 @@ class ScreenshotTest {
     fun volumeOverlaySideBySide() = capture("volume_overlay.png") {
         PlayerAndPlaylistSideBySide(PreviewPlayerState, VolumeOverlayState(token = 1, active = true, volume = 43.5, ceiling = 75.0))
     }
+
+    @Test
+    fun soundModeSelector() = capture("sound_mode.png") { PlayerAndSoundModeSideBySide() }
 
     @Test
     fun fileExplorer() = capture("file_explorer.png") {
