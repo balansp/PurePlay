@@ -34,6 +34,7 @@ class MediaHttpServer(
     private val clientFilter: (InetAddress) -> Boolean = ::isLocalNetworkAddress,
 ) {
     private val sources = ConcurrentHashMap<String, MediaSource>()
+    private val prefixes = ConcurrentHashMap<String, String>()
     private val random = SecureRandom()
     private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
     private val threadIds = AtomicInteger()
@@ -70,17 +71,20 @@ class MediaHttpServer(
     }
 
     /** Registers [source] and returns the URL path (e.g. "/media/AbC...xyz.flac"). */
-    fun register(source: MediaSource, extension: String): String {
+    /** Registers [source] under [prefix] ([MEDIA_PREFIX] or [ARTWORK_PREFIX]); returns the URL path. */
+    fun register(source: MediaSource, extension: String, prefix: String = MEDIA_PREFIX): String {
+        require(prefix == MEDIA_PREFIX || prefix == ARTWORK_PREFIX)
         val bytes = ByteArray(16).also(random::nextBytes)
         val token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
         val ext = extension.lowercase().filter { it.isLetterOrDigit() }.take(5)
         val key = if (ext.isEmpty()) token else "$token.$ext"
         sources[key] = source
-        return "$MEDIA_PREFIX$key"
+        prefixes[key] = prefix
+        return "$prefix$key"
     }
 
-    fun unregister(path: String) { sources.remove(path.removePrefix(MEDIA_PREFIX)) }
-    fun clear() = sources.clear()
+    fun unregister(path: String) { sources.remove(path.removePrefix(MEDIA_PREFIX).removePrefix(ARTWORK_PREFIX)) }
+    fun clear() { sources.clear(); prefixes.clear() }
     val registeredCount: Int get() = sources.size
 
     private fun acceptLoop(ss: ServerSocket) {
@@ -188,10 +192,13 @@ class MediaHttpServer(
 
     private fun resolve(rawPath: String): MediaSource? {
         val path = rawPath.substringBefore('?')
-        if (!path.startsWith(MEDIA_PREFIX)) return null
-        val key = path.substring(MEDIA_PREFIX.length)
+        val prefix = listOf(MEDIA_PREFIX, ARTWORK_PREFIX).firstOrNull { path.startsWith(it) } ?: return null
+        val key = path.substring(prefix.length)
         if (!TOKEN_PATTERN.matches(key)) return null
-        return sources[key]
+        // The prefix must match the one the token was registered under.
+        val source = sources[key]?.takeIf { prefixes[key] == prefix } ?: return null
+        // Lazily produced content (artwork) that turned out empty is reported as missing.
+        return source.takeIf { it.sizeBytes > 0 }
     }
 
     private fun copy(source: MediaSource, offset: Long, length: Long, out: OutputStream) {
@@ -215,6 +222,7 @@ class MediaHttpServer(
 
     companion object {
         const val MEDIA_PREFIX = "/media/"
+        const val ARTWORK_PREFIX = "/artwork/"
         private const val BUFFER_SIZE = 64 * 1024
         private const val MAX_HEADER_BYTES = 8 * 1024
         private val TOKEN_PATTERN = Regex("""^[A-Za-z0-9_-]{22}(\.[a-z0-9]{1,5})?$""")

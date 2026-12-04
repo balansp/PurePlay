@@ -165,4 +165,16 @@ class DlnaAndDiscoveryTest {
         assertTrue(DenonStatus.parse("MVgarbage") is DenonStatus.Other)
         assertTrue(DenonStatus.parse("PWON") is DenonStatus.Other)
     }
+
+    @Test
+    fun `didl carries album art uri only when available`() {
+        val art = "http://192.168.1.20:41234/artwork/AAAAAAAAAAAAAAAAAAAAAA.jpg"
+        val didl = Didl.metadata("http://h/media/x.flac", "audio/flac", "Pachai Nirame", "A. R. Rahman", "Alaipayuthey", 360_000, art)
+        val doc = Xml.parse(didl)
+        val node = doc.getElementsByTagNameNS("urn:schemas-upnp-org:metadata-1-0/upnp/", "albumArtURI").item(0) as org.w3c.dom.Element
+        assertEquals(art, node.textContent)
+        assertEquals("JPEG_TN", node.getAttributeNS("urn:schemas-dlna-org:metadata-1-0/", "profileID"))
+        assertFalse(Didl.metadata("http://h/media/x.flac", "audio/flac", "t", null, null, null).contains("albumArtURI"))
+        assertTrue(Didl.metadata("u", "audio/flac", "t", null, null, null, "http://h/artwork/a.jpg?x=1&y=2").contains("x=1&amp;y=2"))
+    }
 }

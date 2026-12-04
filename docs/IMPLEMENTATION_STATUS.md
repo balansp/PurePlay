@@ -14,7 +14,7 @@ physical device was available; no real receiver was contacted.
 | `assembleDebug` | ✅ `app-debug.apk` — 41.6 MB (debuggable, unminified) |
 | `assembleRelease` | ✅ `app-release-unsigned.apk` — 4.36 MB (R8 + resource shrinking), measured |
 | `lintDebug` | ✅ 0 errors; remaining warnings are newer-dependency notices, KTX suggestions, the intentionally exported Media3 service, and cleartext traffic (required for LAN UPnP) |
-| `testDebugUnitTest` | ✅ 191 tests, 0 failures |
+| `testDebugUnitTest` | ✅ 199 tests, 0 failures |
 | Release on device | ⚠️ Not run — R8 keep rules rely on library consumer rules (Hilt, Room, Media3) and must be smoke-tested |
 
 ## Phases
@@ -42,6 +42,7 @@ physical device was available; no real receiver was contacted.
 | Embedded artwork extraction (Coil + MediaMetadataRetriever) | Built, untested on device |
 | Previous/Next Folder buttons (all shuffle modes, Repeat One, availability, serialised) | Tested (engine, controller, Robolectric UI) |
 | Seek bar: tap/drag, release-only command, pending-seek hold, failure restore, request merging, unsupported feedback | Tested (Robolectric UI, controller, simulated DLNA); real AVR seek behaviour unverified |
+| Receiver artwork: `/artwork/<token>.jpg` (≤500 px JPEG) + DIDL `upnp:albumArtURI` (DLNA only) | Tested (HTTP, DIDL, guard, simulated renderer); display on AVR unverified |
 | Hierarchical playlist, current-track highlight + indicator, auto-scroll, tap, remove | Tested |
 | Folder browser: navigation, counts, search, multi/recursive select, Add/Play now | Tested with in-memory tree; SAF provider untested on device |
 | Persistable SAF grants, SD cards, last location | Built, untested on device |

@@ -29,6 +29,8 @@ import java.io.IOException
 interface MediaUrlPublisher {
     val urlPrefix: String?
     fun publish(track: Track, mimeType: String): String
+    /** Artwork URL for the most recently published track, or null when unavailable. */
+    fun publishArtwork(track: Track): String? = null
 }
 
 /**
@@ -77,7 +79,9 @@ class RemoteTransport(
         lastPosition = startPositionMs
         lastDuration = track.durationMs
         val url = publisher.publish(track, mime)
-        val load = ReceiverCommand.LoadMedia(url, mime, track.title, track.artist, track.album, track.durationMs)
+        // DLNA only: HEOS play_stream documents no metadata/artwork parameters.
+        val artUrl = if (kind == TransportKind.DLNA) runCatching { publisher.publishArtwork(track) }.getOrNull() else null
+        val load = ReceiverCommand.LoadMedia(url, mime, track.title, track.artist, track.album, track.durationMs, artUrl)
         if (kind == TransportKind.HEOS && !playWhenReady) {
             // HEOS play_stream starts playback immediately; defer until the user presses play.
             pendingHeosLoad = track to url

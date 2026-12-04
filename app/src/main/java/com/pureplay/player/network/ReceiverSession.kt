@@ -117,7 +117,7 @@ class ReceiverSession(
         val d = dlna
         return when (cmd) {
             is ReceiverCommand.LoadMedia -> if (d != null) {
-                d.setAvTransportUri(cmd.url, Didl.metadata(cmd.url, cmd.mimeType, cmd.title, cmd.artist, cmd.album, cmd.durationMs))
+                d.setAvTransportUri(cmd.url, Didl.metadata(cmd.url, cmd.mimeType, cmd.title, cmd.artist, cmd.album, cmd.durationMs, cmd.artUrl))
             } else requireHeos().send(HeosCommands.playUrl(requirePid(), cmd.url))
             ReceiverCommand.Play -> d?.play() ?: requireHeos().send(HeosCommands.setPlayState(requirePid(), HeosCommands.PlayState.PLAY))
             ReceiverCommand.Pause -> d?.pause() ?: requireHeos().send(HeosCommands.setPlayState(requirePid(), HeosCommands.PlayState.PAUSE))

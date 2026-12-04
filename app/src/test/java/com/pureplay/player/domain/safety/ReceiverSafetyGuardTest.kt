@@ -312,4 +312,15 @@ class ReceiverSafetyGuardTest {
         delay(10)
         assertTrue(port.volumeWrites.isEmpty())
     }
+
+    @Test
+    fun `artwork url must be a PurePlay artwork url`() = runTest {
+        val (g, port) = setup()
+        val base = ReceiverCommand.LoadMedia(prefix + "abc.flac", "audio/flac", "Song", null, null, null)
+        assertTrue(g.execute(base.copy(artUrl = "http://192.168.1.20:4000/artwork/abc.jpg")) is GuardResult.Ok)
+        assertTrue(g.execute(base.copy(artUrl = "http://evil/artwork/abc.jpg")) is GuardResult.Rejected)
+        assertTrue(g.execute(base.copy(artUrl = "http://192.168.1.20:4000/media/abc.flac")) is GuardResult.Rejected)
+        assertTrue(g.execute(base.copy(artUrl = "http://192.168.1.20:4000/artwork/a b.jpg")) is GuardResult.Rejected)
+        assertEquals(1, port.performed.size)
+    }
 }

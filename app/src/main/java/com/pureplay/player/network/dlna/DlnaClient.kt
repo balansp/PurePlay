@@ -91,14 +91,15 @@ object ProtocolInfo {
 }
 
 object Didl {
-    fun metadata(url: String, mime: String, title: String, artist: String?, album: String?, durationMs: Long?): String {
+    fun metadata(url: String, mime: String, title: String, artist: String?, album: String?, durationMs: Long?, artUrl: String? = null): String {
         val duration = durationMs?.let { " duration=\"${Soap.formatTime(it)}.000\"" }.orEmpty()
         return buildString {
-            append("""<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">""")
+            append("""<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:dlna="urn:schemas-dlna-org:metadata-1-0/">""")
             append("""<item id="pureplay" parentID="0" restricted="1">""")
             append("<dc:title>${Xml.escape(title)}</dc:title>")
             artist?.let { append("<upnp:artist>${Xml.escape(it)}</upnp:artist><dc:creator>${Xml.escape(it)}</dc:creator>") }
             album?.let { append("<upnp:album>${Xml.escape(it)}</upnp:album>") }
+            artUrl?.let { append("<upnp:albumArtURI dlna:profileID=\"JPEG_TN\">${Xml.escape(it)}</upnp:albumArtURI>") }
             append("<upnp:class>object.item.audioItem.musicTrack</upnp:class>")
             append("<res protocolInfo=\"${Xml.escape(ProtocolInfo.protocolInfoFor(mime))}\"$duration>${Xml.escape(url)}</res>")
             append("</item></DIDL-Lite>")

@@ -11,7 +11,7 @@ sealed interface ReceiverCommand {
     enum class Category { QUERY, TRANSPORT, VOLUME }
 
     /** Load an authorised media URL served by PurePlay's embedded HTTP server. */
-    data class LoadMedia(val url: String, val mimeType: String, val title: String, val artist: String?, val album: String?, val durationMs: Long?) : ReceiverCommand {
+    data class LoadMedia(val url: String, val mimeType: String, val title: String, val artist: String?, val album: String?, val durationMs: Long?, val artUrl: String? = null) : ReceiverCommand {
         override val category get() = Category.TRANSPORT
     }
     data object Play : ReceiverCommand { override val category get() = Category.TRANSPORT }

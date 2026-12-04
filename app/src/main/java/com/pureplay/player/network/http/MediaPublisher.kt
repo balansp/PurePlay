@@ -43,7 +43,10 @@ class ContentUriMediaSource(
 
 /** Owns the embedded HTTP server lifecycle and publishes authorised tracks as LAN URLs. */
 @Singleton
-class MediaPublisher @Inject constructor(@ApplicationContext private val context: Context) {
+class MediaPublisher @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val metadata: com.pureplay.player.data.metadata.MetadataExtractor,
+) {
     private val server = MediaHttpServer()
     @Volatile private var hostAddress: String? = null
 
@@ -74,6 +77,23 @@ class MediaPublisher @Inject constructor(@ApplicationContext private val context
         val size = ContentUriMediaSource.sizeOf(context, uri) ?: throw IOException("Cannot read file size")
         server.clear()
         val path = server.register(ContentUriMediaSource(context, uri, mimeType, size), fileName.substringAfterLast('.', ""))
+        return prefix.removeSuffix(MediaHttpServer.MEDIA_PREFIX) + path
+    }
+
+    /**
+     * Publishes the current track's artwork as /artwork/<token>.jpg. Extraction is lazy: it runs on
+     * the HTTP worker thread when the receiver first requests the image, never on the playback path.
+     * Missing/corrupt artwork → 404. Call after [publish] (which revokes the previous track's URLs).
+     */
+    fun publishArtwork(uri: Uri): String? {
+        val prefix = urlPrefix ?: return null
+        val source = object : MediaSource {
+            private val bytes by lazy { metadata.artworkJpeg(uri.toString()) ?: ByteArray(0) }
+            override val mimeType = "image/jpeg"
+            override val sizeBytes: Long get() = bytes.size.toLong()
+            override fun openAt(offset: Long): InputStream = bytes.inputStream().apply { skip(offset) }
+        }
+        val path = server.register(source, "jpg", MediaHttpServer.ARTWORK_PREFIX)
         return prefix.removeSuffix(MediaHttpServer.MEDIA_PREFIX) + path
     }
 

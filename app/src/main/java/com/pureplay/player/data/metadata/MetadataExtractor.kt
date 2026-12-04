@@ -106,7 +106,29 @@ class MetadataExtractor @Inject constructor(@ApplicationContext private val cont
         }
     }
 
+    /** Embedded artwork as a JPEG no larger than [maxPx] on its longest side (for the receiver). */
+    fun artworkJpeg(uri: String, maxPx: Int = 500): ByteArray? = embeddedArtwork(uri)?.let { scaleToJpeg(it, maxPx) }
+
     companion object {
+        /**
+         * Decodes with power-of-two subsampling (never a full-size decode of huge covers), scales to
+         * fit [maxPx] preserving aspect ratio and encodes JPEG. Corrupt/undecodable data → null.
+         */
+        fun scaleToJpeg(bytes: ByteArray, maxPx: Int): ByteArray? = runCatching {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxPx) sample *= 2
+            val decoded = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
+                android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+            val scale = minOf(1f, maxPx.toFloat() / maxOf(decoded.width, decoded.height))
+            val out = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(decoded,
+                maxOf(1, (decoded.width * scale).toInt()), maxOf(1, (decoded.height * scale).toInt()), true) else decoded
+            java.io.ByteArrayOutputStream().also { out.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+                .also { if (out !== decoded) out.recycle(); decoded.recycle() }
+        }.getOrNull()
+
         fun idFor(uri: String): String {
             val d = MessageDigest.getInstance("SHA-1").digest(uri.toByteArray())
             return d.joinToString("") { "%02x".format(it) }

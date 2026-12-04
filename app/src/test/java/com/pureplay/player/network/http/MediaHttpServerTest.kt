@@ -240,4 +240,38 @@ class MediaHttpServerTest {
         assertEquals(RangeResult.Satisfiable(ByteRange(0, 99)), RangeParser.parse("bytes=-1000", 100))
         assertEquals(RangeResult.Unsatisfiable, RangeParser.parse("bytes=0-0", 0))
     }
+
+    // ---- Artwork endpoint ----
+
+    private class BytesSource(private val b: ByteArray, override val mimeType: String = "image/jpeg") : MediaSource {
+        override val sizeBytes: Long get() = b.size.toLong()
+        override fun openAt(offset: Long): InputStream = b.inputStream().apply { skip(offset) }
+    }
+
+    @Test
+    fun `artwork is served with image content type and length for GET and HEAD`() {
+        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()) + Random(3).nextBytes(5_000)
+        val art = server.register(BytesSource(jpeg), "jpg", MediaHttpServer.ARTWORK_PREFIX)
+        assertTrue(art.matches(Regex("/artwork/[A-Za-z0-9_-]{22}\\.jpg")))
+        val get = get(art)
+        assertEquals(200, get.status)
+        assertEquals("image/jpeg", get.headers["content-type"])
+        assertEquals(jpeg.size.toString(), get.headers["content-length"])
+        assertArrayEquals(jpeg, get.body)
+        val head = get(art, method = "HEAD")
+        assertEquals(200, head.status)
+        assertEquals(jpeg.size.toString(), head.headers["content-length"])
+        assertEquals(0, head.body.size)
+    }
+
+    @Test
+    fun `missing artwork is 404 and prefixes cannot be swapped`() {
+        val empty = server.register(BytesSource(ByteArray(0)), "jpg", MediaHttpServer.ARTWORK_PREFIX)
+        assertEquals(404, get(empty).status)
+        val art = server.register(BytesSource(ByteArray(10) { 1 }), "jpg", MediaHttpServer.ARTWORK_PREFIX)
+        assertEquals(404, get(art.replace("/artwork/", "/media/")).status)          // artwork token not reachable as media
+        assertEquals(404, get(path.replace("/media/", "/artwork/")).status)         // audio token not reachable as artwork
+        assertEquals(404, get("/artwork/../media/" + path.substringAfter("/media/")).status)
+        assertEquals(404, get("/artwork/AAAAAAAAAAAAAAAAAAAAAA.jpg").status)
+    }
 }

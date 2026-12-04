@@ -149,6 +149,8 @@ class ReceiverSafetyGuard(
                 prefix == null -> "Media server not running"
                 !command.url.startsWith(prefix) -> "URL is not an authorised PurePlay media URL"
                 command.url.any { it.isWhitespace() || it.code < 0x20 } -> "Malformed URL"
+                command.artUrl != null && (!command.artUrl.startsWith(prefix.removeSuffix("media/") + "artwork/") ||
+                    command.artUrl.any { it.isWhitespace() || it.code < 0x20 }) -> "Artwork URL is not an authorised PurePlay URL"
                 command.mimeType.isBlank() || command.mimeType.any { it == '\r' || it == '\n' } -> "Malformed MIME type"
                 listOfNotNull(command.title, command.artist, command.album).any { s -> s.any { it == '\r' || it == '\n' } } -> "Malformed metadata"
                 else -> null

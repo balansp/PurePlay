@@ -56,6 +56,7 @@ class MockReceiver(
     @Volatile var positionMs = 0L
     @Volatile var durationMs = 0L
     @Volatile var lastDownloadSha256: String? = null
+    @Volatile var lastMetadata: String? = null
     val heosCommands = CopyOnWriteArrayList<String>()
     val denonCommands = CopyOnWriteArrayList<String>()
     val dlnaActions = CopyOnWriteArrayList<String>()
@@ -165,6 +166,8 @@ class MockReceiver(
             "SetAVTransportURI" -> {
                 val uri = Regex("<CurrentURI>(.*?)</CurrentURI>").find(body)?.groupValues?.get(1)?.replace("&amp;", "&")
                     ?: return 500 to fault(402, "Invalid Args")
+                lastMetadata = Regex("<CurrentURIMetaData>(.*?)</CurrentURIMetaData>", RegexOption.DOT_MATCHES_ALL).find(body)?.groupValues?.get(1)
+                    ?.replace("&lt;", "<")?.replace("&gt;", ">")?.replace("&quot;", "\"")?.replace("&apos;", "'")?.replace("&amp;", "&")
                 load(uri); transportState = "STOPPED"
                 200 to soapOk(action, type, "")
             }

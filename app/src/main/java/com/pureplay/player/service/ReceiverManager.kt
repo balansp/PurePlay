@@ -73,6 +73,7 @@ class ReceiverManager @Inject constructor(
     private val urlPublisher = object : MediaUrlPublisher {
         override val urlPrefix: String? get() = publisher.urlPrefix
         override fun publish(track: Track, mimeType: String): String = publisher.publish(Uri.parse(track.uri), track.fileName, mimeType)
+        override fun publishArtwork(track: Track): String? = publisher.publishArtwork(Uri.parse(track.uri))
     }
 
     init {

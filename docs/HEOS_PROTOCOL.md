@@ -100,6 +100,24 @@ If the sink list exists and none match, playback is refused with a clear message
 transcoding. If no sink list is available the file's canonical MIME type is used and the dialog
 says "Not reported".
 
+### Album artwork
+
+The current track's embedded cover (same `MetadataExtractor.embeddedArtwork` source as the main
+player) is served at `http://<phone-ip>:<port>/artwork/<128-bit token>.jpg`: JPEG, longest side
+≤ 500 px (aspect ratio kept, never upscaled), `Content-Type: image/jpeg`, correct
+`Content-Length`, GET/HEAD, LAN clients only, same token rules as media URLs. It is extracted
+lazily on the server's worker thread when the receiver first requests it (never on the playback
+path); missing or corrupt artwork → 404. Only the current track's audio and artwork URLs exist —
+each track change revokes the previous ones. The URL is sent in DIDL-Lite as
+`<upnp:albumArtURI dlna:profileID="JPEG_TN">` with `SetAVTransportURI`.
+
+**HEOS limitation:** `browse/play_stream` documents only `pid` and `url`; there is no documented
+way to pass title, artist or artwork. With the HEOS transport any artwork shown is whatever the
+receiver extracts itself. PurePlay does not switch transports for artwork.
+
+**Unverified:** whether the AVR-X1800H fetches `upnp:albumArtURI` from DLNA metadata and shows it
+on its Now Playing screen / HEOS app has not been tested on hardware.
+
 ### Completion detection
 
 No GENA subscription (would require a callback server). While playing, PurePlay polls

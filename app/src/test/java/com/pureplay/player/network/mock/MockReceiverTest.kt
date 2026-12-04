@@ -54,10 +54,21 @@ class MockReceiverTest {
     private val publisher = object : MediaUrlPublisher {
         override val urlPrefix: String get() = prefix
         override fun publish(track: Track, mimeType: String): String {
+            server.clear() // mirrors MediaPublisher.publish: only the current track is served
             val path = server.register(FileSource(File(track.uri), mimeType), track.fileName.substringAfterLast('.'))
             return "http://127.0.0.1:${server.port}$path"
         }
+        override fun publishArtwork(track: Track): String {
+            val bytes = artwork[track.fileName] ?: ByteArray(0)
+            val path = server.register(object : com.pureplay.player.network.http.MediaSource {
+                override val mimeType = "image/jpeg"
+                override val sizeBytes get() = bytes.size.toLong()
+                override fun openAt(offset: Long) = bytes.inputStream().apply { skip(offset) }
+            }, "jpg", MediaHttpServer.ARTWORK_PREFIX)
+            return "http://127.0.0.1:${server.port}$path"
+        }
     }
+    private val artwork = mutableMapOf<String, ByteArray>()
 
     @Before
     fun setUp() {
@@ -377,5 +388,41 @@ class MockReceiverTest {
         val outcomes = (1..10).map { i -> runCatching { t.seekTo(i * 500L) }.isSuccess }
         assertTrue(outcomes.count { !it } > 0)
         assertTrue(mock.dlnaActions.count { it == "Seek" } < 10)
+    }
+
+    private fun artUrlFromMetadata(): String? =
+        Regex("<upnp:albumArtURI[^>]*>(.*?)</upnp:albumArtURI>").find(mock.lastMetadata.orEmpty())?.groupValues?.get(1)?.replace("&amp;", "&")
+
+    private fun fetch(url: String): Pair<Int, String?> {
+        val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        return try { c.responseCode to c.contentType } finally { c.disconnect() }
+    }
+
+    @Test
+    fun `dlna metadata carries a fetchable artwork url that changes with the track`() = runBlocking {
+        val (t, _) = connect()
+        val roja = track("01 Chinna Chinna Aasai.flac")
+        artwork[roja.fileName] = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3)
+        t.load(roja, 0, true)
+        val first = artUrlFromMetadata()!!
+        assertTrue(first.matches(Regex("http://127\\.0\\.0\\.1:\\d+/artwork/[A-Za-z0-9_-]{22}\\.jpg")))
+        assertEquals(200 to "image/jpeg", fetch(first))
+        assertEquals(sha(File(roja.uri)), mock.lastDownloadSha256) // audio bytes unchanged
+
+        val noArt = track("02 Kadhal Rojave.flac")
+        t.load(noArt, 0, true)
+        val second = artUrlFromMetadata()!!
+        assertTrue(second != first)
+        assertEquals(404, fetch(first).first)   // previous track's artwork revoked
+        assertEquals(404, fetch(second).first)  // missing artwork handled as 404
+        assertTrue(mock.denonCommands.none { it != "MV?" })
+    }
+
+    @Test
+    fun `heos play url sends no artwork parameters`() = runBlocking {
+        val (t, _) = connect(dlna = false)
+        t.load(track(), 0, true)
+        val cmd = mock.heosCommands.single { it.startsWith("heos://browse/play_stream") }
+        assertTrue(cmd.matches(Regex("heos://browse/play_stream\\?pid=-?\\d+&url=http://127\\.0\\.0\\.1:\\d+/media/[A-Za-z0-9_-]{22}\\.flac")))
     }
 }
