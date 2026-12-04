@@ -117,16 +117,18 @@ fun PlayerScreen(
             .padding(horizontal = 16.dp),
     ) {
         Header(state, actions)
+        // Compact layout: the artwork takes the largest square that fits (width-limited on tall
+        // screens, shrinking on short ones so every control stays visible). fill = false means
+        // unused height is not inserted between artwork and title; it remains below the controls.
         BoxWithConstraints(
             Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .padding(top = 4.dp),
+                .weight(1f, fill = false)
+                .padding(top = 8.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
             val side = minOf(maxWidth, maxHeight)
-            // The artwork is a square anchored under the header.
-            Box(Modifier.fillMaxSize().testTag(PlayerTags.ARTWORK_REGION), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.fillMaxWidth().height(side).testTag(PlayerTags.ARTWORK_REGION), contentAlignment = Alignment.TopCenter) {
                 Box(Modifier.size(side)) {
                     ArtworkArea(state, actions, artworkContent)
                 }
@@ -152,7 +154,7 @@ fun PlayerScreen(
 private fun Header(state: PlayerUiState, actions: PlayerActions) {
     // Drawn above the artwork so the sound mode row's touch target (extending downward) wins there.
     Column(Modifier.fillMaxWidth().zIndex(1f)) {
-    Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = actions.onFolders, modifier = Modifier.testTag(PlayerTags.FOLDERS)) {
             Icon(PureIcons.FolderStack, contentDescription = "Browse folders", tint = PureColors.Active, modifier = Modifier.size(26.dp))
         }
@@ -184,7 +186,7 @@ private fun Header(state: PlayerUiState, actions: PlayerActions) {
         }
     }
     state.soundMode?.let { sm ->
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(2.dp))
         // Right-aligned with the cast icon's right edge (24 dp icon centred in its 48 dp button).
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { SoundModeRow(sm, actions.onSoundMode) }
     }
@@ -266,7 +268,9 @@ private fun TrackInfo(state: PlayerUiState, actions: PlayerActions) {
     val track = state.track
     // Previous Folder | centred track information | Next Folder. The text column takes the space
     // between the 48 dp buttons, so long titles ellipsize instead of overlapping them.
-    Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    // 24 dp from the artwork. Quality padding 2 + 12 + the seek bar's 10 dp inner offset = 24 dp to
+    // the visible track; the seek bar's 48 dp touch zone ends exactly at the quality line.
+    Row(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
     FolderNavButton(PureIcons.PreviousFolder, "Previous folder", state.canPreviousFolder, actions.onPreviousFolder, PlayerTags.PREVIOUS_FOLDER)
     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
@@ -274,14 +278,14 @@ private fun TrackInfo(state: PlayerUiState, actions: PlayerActions) {
             fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = PureColors.TextPrimary,
             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
             track?.let(AudioLabels::subtitle) ?: "Tap the folder icon to add music",
             fontSize = 16.sp, color = PureColors.TextSecondary,
             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
         )
         if (track != null) {
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(2.dp)) // + the quality line's 2 dp touch padding = 4 dp
             Text(
                 AudioLabels.qualityLine(track),
                 fontSize = 14.sp, color = PureColors.TextSecondary, letterSpacing = 0.3.sp,

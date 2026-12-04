@@ -28,11 +28,16 @@ rows use at most 6 dp corners.
 
 Top to bottom, edge-to-edge with system-inset padding (`safeDrawingPadding`):
 
-1. **Header (52 dp)** — stacked-folder icon (left, opens folder browser) and, next to it, a
+1. **Header (48 dp)** — stacked-folder icon (left, opens folder browser) and, next to it, a
    list-music icon (24 dp, 48 dp touch target, white, transparent) that opens the Active Playlist; receiver name in
    secondary text and cast icon (right, opens device selector). Cast icon is white when connected,
    grey otherwise. "Connecting…" / "Not connected" replace the name transiently.
-2. **Artwork region** (fills remaining height) — square artwork anchored under the header,
+   **Vertical rhythm (compact, top-anchored):** 8 dp header → artwork, 24 dp artwork → title,
+   4 dp between title / album / quality, 24 dp quality → visible seek track. The artwork is the
+   largest square that fits (`weight(1f, fill = false)`): full width on tall phones, smaller on short
+   screens so all controls stay visible. Unused height stays below the controls instead of being
+   inserted between components.
+2. **Artwork region** — square artwork anchored under the header,
    `ContentScale.Fit` (original aspect ratio preserved), embedded art via Coil, monochrome note
    placeholder otherwise. Artwork is always shown; the playlist is a separate screen.
 3. **Track info** — title (22 sp semibold), "Album · Artist" (16 sp secondary), quality line
@@ -43,7 +48,7 @@ Top to bottom, edge-to-edge with system-inset padding (`safeDrawingPadding`):
    arrow, 28 dp in a 48 × 48 dp touch target, transparent, no border/label; white when available,
    `#777777` when disabled. The text column sits between them, so long titles ellipsize instead of
    overlapping. Content descriptions "Previous folder" / "Next folder".
-   **Sound mode** (receiver only): second header row, 4 dp below the top row, right-aligned so the
+   **Sound mode** (receiver only): second header row, 2 dp below the top row, right-aligned so the
    chevron lines up with the cast icon's right edge — 14 dp waveform icon, mode name 12 sp
    `#AAAAAA`, 12 dp down chevron, transparent. Takes 20 dp of layout; its 48 dp touch target
    extends downward only (header drawn above the artwork), never over the cast icon.

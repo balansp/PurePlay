@@ -273,7 +273,7 @@ class PlayerScreenTest {
         val castIconRight = (cast.left + cast.right) / 2 + 12.dp
         assertEquals(castIconRight.value, (row.right - 12.dp).value, 0.6f) // chevron edge = cast icon edge
         assertTrue("$cast / $row", row.top >= cast.bottom)
-        assertEquals(52f + 4f - 6f, (row.top - rule.onNodeWithTag(PlayerTags.FOLDERS).getUnclippedBoundsInRoot().top).value, 0.6f) // 40 dp button centred in the 52 dp row
+        assertEquals(48f + 2f - 4f, (row.top - rule.onNodeWithTag(PlayerTags.FOLDERS).getUnclippedBoundsInRoot().top).value, 0.6f) // 40 dp button centred in the 48 dp row
         // Not in the track information any more; the artwork keeps its size.
         assertTrue(row.bottom <= artwork.top + 48.dp)
         rule.onNodeWithTag(PlayerTags.ARTWORK).getUnclippedBoundsInRoot().let { assertEquals((artwork.right - artwork.left).value, (it.right - it.left).value, 0.5f) }
@@ -314,5 +314,40 @@ class PlayerScreenTest {
         assertEquals(sm, PlayerViewModel.toUi(remote, connected).soundMode)
         assertEquals(null, PlayerViewModel.toUi(ControllerState(), connected).soundMode)
         assertEquals(null, PlayerViewModel.toUi(remote, connected.copy(connection = ConnectionState.DISCONNECTED)).soundMode)
+    }
+
+    private fun compactLayoutChecks(): Pair<androidx.compose.ui.unit.DpRect, androidx.compose.ui.unit.DpRect> {
+        launch(PreviewPlayerState)
+        val root = rule.onRoot().getUnclippedBoundsInRoot()
+        val folders = rule.onNodeWithTag(PlayerTags.FOLDERS).getUnclippedBoundsInRoot()
+        val artwork = rule.onNodeWithTag(PlayerTags.ARTWORK).getUnclippedBoundsInRoot()
+        val title = rule.onNodeWithText("Pachai Nirame").getUnclippedBoundsInRoot()
+        val quality = rule.onNodeWithTag(PlayerTags.QUALITY).getUnclippedBoundsInRoot()
+        val seek = rule.onNodeWithTag(PlayerTags.SEEK_BAR).getUnclippedBoundsInRoot()
+        // Header (48) + 2 + sound mode (20) + 8 dp gap above the artwork (folder button is 40 dp, centred).
+        assertEquals(48f + 2f + 20f + 8f, (artwork.top - (folders.top - 4.dp)).value, 0.6f)
+        assertEquals((artwork.right - artwork.left).value, (artwork.bottom - artwork.top).value, 0.6f) // square
+        assertEquals(24f, (title.top - artwork.bottom).value, 0.6f)
+        // Visible seek track (4 dp, centred in the 48 dp touch node) is 24 dp below the quality text.
+        assertEquals(24f, ((seek.top + seek.bottom) / 2 - 2.dp - (quality.bottom - 2.dp)).value, 0.6f)
+        for (tag in listOf(PlayerTags.SHUFFLE, PlayerTags.PREVIOUS, PlayerTags.PLAY_PAUSE, PlayerTags.NEXT, PlayerTags.REPEAT, PlayerTags.SEEK_BAR)) {
+            val b = rule.onNodeWithTag(tag).assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue("$tag visible", b.bottom <= root.bottom)
+        }
+        rule.onNodeWithTag(PlayerTags.PLAY_PAUSE).assertWidthIsEqualTo(64.dp).assertHeightIsEqualTo(64.dp)
+        return root to artwork
+    }
+
+    @Test
+    fun compactSpacingWithWidthLimitedArtworkOnATallPhone() {
+        val (root, artwork) = compactLayoutChecks()
+        assertEquals((root.right - root.left - 32.dp).value, (artwork.right - artwork.left).value, 0.6f) // grows to full width
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h560dp-xhdpi")
+    fun artworkShrinksOnSmallScreensSoAllControlsStayVisible() {
+        val (root, artwork) = compactLayoutChecks()
+        assertTrue((artwork.right - artwork.left) < root.right - root.left - 32.dp)
     }
 }
