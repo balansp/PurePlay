@@ -89,7 +89,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
    - **Setup ▸ Audio ▸ Volume ▸ Limit** set conservatively (e.g. 60 / −20 dB) for initial testing.
    - Start at low listening volume (around −60 dB). See [docs/SAFETY.md](docs/SAFETY.md).
 5. Hardware **Volume Up/Down** controls the Denon master volume in 0.5 dB steps while connected,
-   capped by PurePlay at **75 (−5 dB)** or the receiver's lower limit. Disconnect (choose
+   capped by PurePlay at **75 (−5 dB)** or the receiver's lower limit. A small overlay on the
+   right of the artwork shows the receiver-confirmed volume for 2 s after each press. Disconnect (choose
    **This phone**) to restore normal phone volume behaviour.
 
 ## What PurePlay deliberately does not do
@@ -101,5 +102,5 @@ setup (speakers, Audyssey, crossovers, sound modes, limits) or increases volume 
 ## Status
 
 Built and tested in this environment (see [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md)):
-154 automated tests pass; debug APK 41 MB (unminified, debuggable); release APK 4.4 MB (R8).
+166 automated tests pass; debug APK 41.6 MB (unminified, debuggable); release APK 4.36 MB (R8).
 **Nothing has been verified against a physical AVR-X1800H or on a physical Android device yet.**

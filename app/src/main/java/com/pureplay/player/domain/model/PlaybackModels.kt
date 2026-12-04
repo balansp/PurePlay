@@ -59,6 +59,8 @@ data class ReceiverState(
     val connection: ConnectionState = ConnectionState.DISCONNECTED,
     val device: ReceiverDevice? = null,
     val volume: ReceiverVolume? = null,
+    /** Effective command ceiling: min(application ceiling 75, receiver-reported MVMAX). */
+    val volumeCeiling: Double = 75.0,
     val identityVerified: Boolean = false,
     val message: String? = null,
     val reportedInputSignal: String? = null,

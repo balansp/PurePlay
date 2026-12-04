@@ -76,7 +76,9 @@ class ReceiverManager @Inject constructor(
     }
 
     init {
-        scope.launch { guard.volumeFlow.collect { v -> _state.update { it.copy(volume = v) } } }
+        scope.launch {
+            guard.volumeFlow.collect { v -> _state.update { it.copy(volume = v, volumeCeiling = guard.effectiveCeiling) } }
+        }
         val locks = StreamingLocks(context)
         scope.launch {
             controller.state
@@ -171,6 +173,7 @@ class ReceiverManager @Inject constructor(
         _savedReceiver.value = settings.savedReceiver()
         _state.value = ReceiverState(
             connection = ConnectionState.CONNECTED, device = device, identityVerified = true,
+            volume = guard.volumeFlow.value, volumeCeiling = guard.effectiveCeiling,
             message = if (!s.absoluteVolumeAvailable) "Volume control unavailable (Denon control port busy or disabled)" else null,
         )
         sessionJob = scope.launch {

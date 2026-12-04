@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.pureplay.player.ui.player.PlayerAndPlaylistSideBySide
 import com.pureplay.player.ui.player.PreviewPlayerState
+import com.pureplay.player.ui.player.VolumeOverlayState
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -28,14 +29,22 @@ class ScreenshotTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun playerAndPlaylistSideBySide() {
-        rule.setContent { PlayerAndPlaylistSideBySide(PreviewPlayerState) }
+    fun playerAndPlaylistSideBySide() = capture("player_and_playlist.png") { PlayerAndPlaylistSideBySide(PreviewPlayerState) }
+
+    @Test
+    fun volumeOverlaySideBySide() = capture("volume_overlay.png") {
+        PlayerAndPlaylistSideBySide(PreviewPlayerState, VolumeOverlayState(token = 1, active = true, volume = 43.5, ceiling = 75.0))
+    }
+
+    private fun capture(name: String, content: @androidx.compose.runtime.Composable () -> Unit) {
+        rule.setContent(content)
+        rule.mainClock.advanceTimeBy(500)
         rule.waitForIdle()
         val view = rule.activity.window.decorView
         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         rule.runOnIdle { view.draw(Canvas(bitmap)) }
         val dir = File(System.getProperty("user.dir"), "../docs/screenshots").apply { mkdirs() }
-        File(dir, "player_and_playlist.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File(dir, name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         assertTrue(bitmap.width > 0 && bitmap.height > 0)
     }
 }

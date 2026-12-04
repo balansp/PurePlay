@@ -7,7 +7,7 @@ Run everything with:
 ```
 
 All automated tests run on the JVM (plain JUnit, kotlinx-coroutines-test, Turbine, Robolectric 4.16
-for Room/Compose). No emulator, device or real receiver is touched. **Last run: 154 tests, 0
+for Room/Compose). No emulator, device or real receiver is touched. **Last run: 166 tests, 0
 failures, 0 skipped.** The mock-receiver suite was re-run 10× and the HTTP suite 3× to check for
 flakiness (all passed after fixing the races described below).
 
@@ -23,12 +23,13 @@ flakiness (all passed after fixing the races described below).
 | `NativeAudioParserTest` | 7 | FLAC STREAMINFO (incl. ID3 prefix, 24/192), WAV, AIFF (80-bit rate), DSF, ALAC (96 kHz via ALACSpecificConfig), garbage → null, quality line |
 | `HeosProtocolTest` | 13 | Command serialization, allowlist, URL/pid validation, encoding, response/event/error parsing, `command under process`, JSON |
 | `DlnaAndDiscoveryTest` | 10 | Device description, XXE refusal, SOAP envelope/response/fault, time parsing, protocol-info negotiation, DIDL escaping, SSDP, AVR-X1800H identification, Denon status parsing |
-| `ReceiverSafetyGuardTest` | 20 | Volume scale conversion, 75 ceiling, receiver limit, stale/unknown rejection, rate limiting, allowlist validation, identity gating, epoch discard, timeouts, bounded retries, external changes |
+| `ReceiverSafetyGuardTest` | 23 | Published volume is receiver-confirmed only and cleared on failure/disconnect, MVMAX republish, volume scale conversion, 75 ceiling, receiver limit, stale/unknown rejection, rate limiting, allowlist validation, identity gating, epoch discard, timeouts, bounded retries, external changes |
 | `MediaHttpServerTest` (real sockets) | 13 | SHA-256 equality, full GET, ranges (open/suffix/clamped), reassembly hash, HEAD, 416 cases, DLNA headers, unauthorized tokens and traversal, revocation, non-LAN 403, concurrency + 503, interrupted clients, 256 MB sparse file |
-| `MockReceiverTest` (simulated AVR) | 18 | See below |
+| `MockReceiverTest` (simulated AVR) | 19 | See below |
 | `PlayerScreenTest` (Robolectric Compose) | 11 | Main player, 64 dp button, gestures (up/down/left/right, short & diagonal ignored), playlist visibility and auto-scroll, shuffle/repeat cycling, play/pause, error/empty states, accessibility actions |
 | `FolderAndDeviceUiTest` (Robolectric Compose) | 6 | Folder navigation/counts/breadcrumb, recursive selection → 9 tracks without duplicates, single file add, search, device selector, manual IP validation |
-| `ScreenshotTest` | 1 | Renders `docs/screenshots/player_and_playlist.png` |
+| `VolumeOverlayTest` (Robolectric Compose) | 7 | Overlay size, confirmed value / `--`, 2 s dismissal with timer reset, hide on disconnect, touch pass-through, playlist positioning (8 dp, centred), progress over effective range and clamping |
+| `ScreenshotTest` | 2 | Renders `docs/screenshots/player_and_playlist.png` and `volume_overlay.png` |
 
 ### Simulated receiver (`MockReceiver`)
 
@@ -112,6 +113,8 @@ Record date, phone model/Android version, AVR firmware, and result for each.
 - [ ] Volume keys on the lock screen control the AVR.
 - [ ] After choosing "This phone", volume keys control phone volume again.
 - [ ] Track transitions never change volume.
+- [ ] Volume overlay appears on each key press, shows the value the AVR displays, disappears 2 s after the last press, and the system volume panel does not appear while connected.
+- [ ] Overlay shows `--` (no increase) when the Denon control port is unavailable.
 
 ### Lifecycle and network
 

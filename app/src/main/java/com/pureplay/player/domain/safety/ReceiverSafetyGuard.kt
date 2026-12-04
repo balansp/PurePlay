@@ -55,17 +55,21 @@ class ReceiverSafetyGuard(
     @Volatile private var port: ReceiverControlPort? = null
     @Volatile private var identityVerified = false
     @Volatile private var allowedMediaPrefix: String? = null
-    private val volumeState = kotlinx.coroutines.flow.MutableStateFlow<ReceiverVolume?>(null)
-    private var volume: ReceiverVolume?
-        get() = volumeState.value
-        set(value) { volumeState.value = value }
+    /**
+     * Base for the next step: receiver-reported, or the value just written successfully (so a quick
+     * second press steps from the new level). Never published to the UI.
+     */
+    @Volatile private var volume: ReceiverVolume? = null
+    /** Receiver-confirmed volume only (Denon MV reports / queries). Null when unknown or invalidated. */
+    private val confirmedState = kotlinx.coroutines.flow.MutableStateFlow<ReceiverVolume?>(null)
     @Volatile private var receiverMax: Double? = null
     private var lastVolumeWriteAt = Long.MIN_VALUE / 2
     private val recentCommands = ArrayDeque<Long>()
 
-    /** Last receiver-reported (or just-written) volume; null when unknown. */
-    val volumeFlow: kotlinx.coroutines.flow.StateFlow<ReceiverVolume?> get() = volumeState
+    /** Receiver-confirmed volume; never an optimistic local value. Null when unknown, failed or disconnected. */
+    val volumeFlow: kotlinx.coroutines.flow.StateFlow<ReceiverVolume?> get() = confirmedState
     val currentVolume: ReceiverVolume? get() = volume
+    val applicationCeiling: Double get() = policy.volumeCeiling
     val effectiveCeiling: Double get() = minOf(policy.volumeCeiling, receiverMax ?: policy.volumeCeiling)
     val isSessionActive: Boolean get() = port != null && identityVerified
 
@@ -78,8 +82,8 @@ class ReceiverSafetyGuard(
         this.port = port
         this.identityVerified = identityVerified
         this.allowedMediaPrefix = allowedMediaPrefix
-        volume = null
         receiverMax = null
+        clearVolume()
         recentCommands.clear()
         return e
     }
@@ -91,22 +95,32 @@ class ReceiverSafetyGuard(
         epoch.incrementAndGet()
         port = null
         identityVerified = false
-        volume = null
         receiverMax = null
+        clearVolume()
     }
 
     /** Receiver-reported volume (including external changes from the remote or other apps). */
     fun observeVolume(absolute: Double, maxAbsolute: Double? = null) {
         if (!DenonVolumeScale.isValid(absolute)) return
         maxAbsolute?.let { observeMaxVolume(it) }
-        volume = ReceiverVolume(absolute, now(), receiverMax)
+        val v = ReceiverVolume(absolute, now(), receiverMax)
+        volume = v
+        confirmedState.value = v
     }
 
     fun observeMaxVolume(maxAbsolute: Double) {
-        if (maxAbsolute in DenonVolumeScale.MIN..DenonVolumeScale.MAX) receiverMax = maxAbsolute
+        if (maxAbsolute !in DenonVolumeScale.MIN..DenonVolumeScale.MAX) return
+        receiverMax = maxAbsolute
+        // Re-publish so observers see the new effective ceiling (MVMAX usually follows MV).
+        confirmedState.value?.let { confirmedState.value = it.copy(maxAbsolute = maxAbsolute) }
     }
 
-    fun invalidateVolume() { volume = null }
+    fun invalidateVolume() = clearVolume()
+
+    private fun clearVolume() {
+        volume = null
+        confirmedState.value = null
+    }
 
     suspend fun execute(command: ReceiverCommand): GuardResult<Any?> {
         val myEpoch = epoch.get()
@@ -198,18 +212,19 @@ class ReceiverSafetyGuard(
         return try {
             withTimeout(policy.commandTimeoutMs) { p.perform(write) }
             if (write is ApprovedCommand.AbsoluteVolume) {
+                // Step base only; the published value waits for the receiver's MV confirmation.
                 volume = ReceiverVolume(write.write.targetAbsolute, now(), receiverMax)
             } else {
-                volume = null
+                clearVolume()
             }
             GuardResult.Ok(write)
         } catch (e: CancellationException) {
             if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-            volume = null
+            clearVolume()
             GuardResult.Failed("Volume command timed out")
         } catch (e: Exception) {
             // Outcome unknown: force a fresh read before any further increase.
-            volume = null
+            clearVolume()
             GuardResult.Failed(e.message ?: "Volume command failed")
         }
     }

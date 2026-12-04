@@ -105,6 +105,7 @@ fun PlayerScreen(
     onPlaylistVisibleChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     artworkContent: (@Composable (Modifier) -> Unit)? = null,
+    volumeOverlay: VolumeOverlayState = VolumeOverlayState(),
 ) {
     Column(
         modifier
@@ -152,6 +153,18 @@ fun PlayerScreen(
                         }
                     }
                 }
+            }
+            // Drawn above artwork/playlist without affecting layout; aligned to the visible region's right edge.
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .size(
+                        width = if (playlistVisible) maxWidth else side,
+                        height = if (playlistVisible) maxHeight else side,
+                    ),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                VolumeOverlay(volumeOverlay, Modifier.padding(end = 8.dp))
             }
         }
         TrackInfo(state, actions)

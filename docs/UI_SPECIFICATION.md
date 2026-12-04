@@ -42,8 +42,8 @@ Top to bottom, edge-to-edge with system-inset padding (`safeDrawingPadding`):
 5. **Controls** — Shuffle · Previous · **Play/Pause** · Next · Repeat. Play/pause: 64×64 dp circle,
    `#242424`, solid white 32 dp icon, no border/shadow.
 
-Explicitly absent: volume slider, bottom navigation, playlist preview/handle, home screen, EQ/DSP,
-FABs, overflow menus.
+Explicitly absent: volume slider (only the transient, read-only receiver volume overlay described
+below), bottom navigation, playlist preview/handle, home screen, EQ/DSP, FABs, overflow menus.
 
 ## Gestures (artwork region)
 
@@ -109,6 +109,27 @@ bitrate, channels, duration, size, source resolution; **Delivery**: transport, t
 receiver-reported input resolution ("Not reported" — no documented query exists). Unknown values
 read "Unknown". A footnote explains that receiver DSP (Audyssey, bass management) may alter
 decoded audio, so no bit-perfect claim is made.
+
+## Receiver volume overlay
+
+![Volume overlay](screenshots/volume_overlay.png)
+
+Transient, non-interactive indicator shown when a physical Volume Up/Down key is pressed while a
+receiver is connected (`ui/player/VolumeOverlay.kt`).
+
+| Property | Value |
+|---|---|
+| Size / shape | 36 × 174 dp, 18 dp corners, `#303030`, no border, no shadow |
+| Content (top → bottom) | Absolute volume (`43.5`, white 11 sp medium; `--` when unknown) · 8 dp vertical track `#555555` filled white from the bottom · 14 dp white speaker icon |
+| Value source | Receiver-confirmed volume only (`ReceiverSafetyGuard.volumeFlow` → `ReceiverState.volume`) |
+| Progress | `volume / min(75, receiver MVMAX)`, clamped to 0–1 |
+| Position | Right edge of the visible artwork square (or of the playlist region when the playlist is shown), vertically centred, 8 dp inset; drawn in a `Box` overlay so nothing reflows |
+| Timing | Fade in/out 150 ms; hidden 2 s after the last key press; every press restarts the timer; hidden immediately on disconnect |
+| Interaction | None — no pointer input, touches reach the artwork/playlist beneath; exposed to TalkBack as a polite live region "Receiver volume 43.5" |
+
+No dB value, percentage, receiver name or other text is shown. During local playback the keys are
+not consumed and Android's own volume panel appears instead; while connected the keys are consumed
+by the activity, so the system panel does not appear on top of the overlay.
 
 ## App icon
 

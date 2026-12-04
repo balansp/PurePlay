@@ -10,6 +10,7 @@ import com.pureplay.player.domain.playback.PlaybackController
 import com.pureplay.player.domain.playlist.PlaylistRows
 import com.pureplay.player.service.ReceiverManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -34,6 +35,28 @@ class PlayerViewModel @Inject constructor(
 
     val controllerState: StateFlow<ControllerState> get() = controller.state
     val messages get() = controller.messages
+
+    private val volumeKeyToken = MutableStateFlow(0L)
+
+    /** Overlay data: receiver-confirmed volume and effective ceiling from ReceiverManager.state. */
+    val volumeOverlay: StateFlow<VolumeOverlayState> = combine(receivers.state, volumeKeyToken) { r, token ->
+        VolumeOverlayState(
+            token = token,
+            active = r.connection == ConnectionState.CONNECTED,
+            volume = r.volume?.absolute,
+            ceiling = r.volumeCeiling,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), VolumeOverlayState())
+
+    /**
+     * Hardware volume key while a receiver session is active. Shows the overlay immediately (with the
+     * last confirmed value) and performs exactly one guarded step; the overlay updates when the
+     * receiver confirms. Returns a refusal/failure reason worth surfacing, if any.
+     */
+    suspend fun onVolumeKey(up: Boolean): String? {
+        volumeKeyToken.value += 1
+        return receivers.volumeStep(up)
+    }
 
     val actions = PlayerActions(
         onPlayPause = { launch { controller.togglePlayPause() } },

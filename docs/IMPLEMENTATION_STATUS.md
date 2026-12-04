@@ -11,10 +11,10 @@ physical device was available; no real receiver was contacted.
 
 | Item | Result |
 |---|---|
-| `assembleDebug` | ✅ `app-debug.apk` — 41.3 MB (debuggable, unminified) |
-| `assembleRelease` | ✅ `app-release-unsigned.apk` — 4.45 MB (R8 + resource shrinking), measured |
+| `assembleDebug` | ✅ `app-debug.apk` — 41.6 MB (debuggable, unminified) |
+| `assembleRelease` | ✅ `app-release-unsigned.apk` — 4.36 MB (R8 + resource shrinking), measured |
 | `lintDebug` | ✅ 0 errors; remaining warnings are newer-dependency notices, KTX suggestions, the intentionally exported Media3 service, and cleartext traffic (required for LAN UPnP) |
-| `testDebugUnitTest` | ✅ 154 tests, 0 failures |
+| `testDebugUnitTest` | ✅ 166 tests, 0 failures |
 | Release on device | ⚠️ Not run — R8 keep rules rely on library consumer rules (Hilt, Room, Media3) and must be smoke-tested |
 
 ## Phases
@@ -57,6 +57,7 @@ physical device was available; no real receiver was contacted.
 | ReceiverSafetyGuard (ceiling, stale, rate, allowlist, epochs, retries) | Tested |
 | Identity verification and auto-reconnect without side effects | Logic tested/simulated; live untested |
 | Hardware volume keys → receiver (foreground) | Built, untested on device |
+| Receiver volume overlay (confirmed value, timing, position, pass-through) | Tested (Robolectric UI + guard/mock tests); untested on device |
 | Hardware volume keys in background / lock screen (MediaSession remote volume) | **Not claimed** — untested on device |
 | Foreground service, notification, lock-screen controls | Built, untested on device |
 | Wi-Fi/wake locks only while remote streaming | Built, untested on device |

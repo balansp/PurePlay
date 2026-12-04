@@ -27,19 +27,23 @@ val PreviewPlayerState = PlayerUiState(
 )
 
 @Composable
-fun PlayerAndPlaylistSideBySide(state: PlayerUiState = PreviewPlayerState) {
+fun PlayerAndPlaylistSideBySide(state: PlayerUiState = PreviewPlayerState, volumeOverlay: VolumeOverlayState = VolumeOverlayState()) {
     PurePlayTheme {
         Row(Modifier.background(PureColors.Divider), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             Box(Modifier.width(390.dp)) {
                 PlayerScreen(state, PlayerActions(), playlistVisible = false, onPlaylistVisibleChange = {},
-                    artworkContent = { m -> ArtworkPlaceholder(m) })
+                    artworkContent = { m -> ArtworkPlaceholder(m) }, volumeOverlay = volumeOverlay)
             }
             Box(Modifier.width(390.dp)) {
-                PlayerScreen(state, PlayerActions(), playlistVisible = true, onPlaylistVisibleChange = {})
+                PlayerScreen(state, PlayerActions(), playlistVisible = true, onPlaylistVisibleChange = {}, volumeOverlay = volumeOverlay)
             }
         }
     }
 }
+
+@Preview(name = "Volume overlay", widthDp = 120, heightDp = 200, showBackground = true, backgroundColor = 0xFF101010)
+@Composable
+private fun VolumeOverlayPreview() = PurePlayTheme { VolumeOverlayContent(volume = 43.5, ceiling = 75.0) }
 
 @Preview(name = "Player + playlist", widthDp = 782, heightDp = 844, showBackground = true, backgroundColor = 0xFF101010)
 @Composable

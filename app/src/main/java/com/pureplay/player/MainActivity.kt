@@ -85,13 +85,15 @@ class MainActivity : ComponentActivity() {
 
     /**
      * While a receiver session is active, hardware volume keys control the receiver (through the
-     * safety guard) instead of phone media volume. Otherwise normal Android behaviour applies.
+     * safety guard) instead of phone media volume, and show PurePlay's volume overlay. Consuming the
+     * key here also prevents the system volume panel, so the two never appear together. During
+     * local playback the key is not consumed and normal Android behaviour applies.
      */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (isVolumeKey(keyCode) && playerViewModel.receivers.isRemoteActive) {
             val up = keyCode == KeyEvent.KEYCODE_VOLUME_UP
             lifecycleScope.launch {
-                val refusal = playerViewModel.receivers.volumeStep(up)
+                val refusal = playerViewModel.onVolumeKey(up)
                 val now = System.currentTimeMillis()
                 if (refusal != null && now - lastVolumeToast > 2_000) {
                     lastVolumeToast = now
@@ -119,6 +121,7 @@ private fun PurePlayRoot(playerViewModel: PlayerViewModel) {
     var showInfo by rememberSaveable { mutableStateOf(false) }
 
     val state by playerViewModel.uiState.collectAsStateWithLifecycle()
+    val volumeOverlay by playerViewModel.volumeOverlay.collectAsStateWithLifecycle()
 
     if (showBrowser) {
         val vm: FolderBrowserViewModel = hiltViewModel()
@@ -158,6 +161,7 @@ private fun PurePlayRoot(playerViewModel: PlayerViewModel) {
         ),
         playlistVisible = playlistVisible,
         onPlaylistVisibleChange = { playlistVisible = it },
+        volumeOverlay = volumeOverlay,
     )
 
     if (showDevices) {

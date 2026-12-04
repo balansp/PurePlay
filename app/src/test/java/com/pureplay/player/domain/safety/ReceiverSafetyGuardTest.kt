@@ -262,6 +262,47 @@ class ReceiverSafetyGuardTest {
     }
 
     @Test
+    fun `published volume is receiver-confirmed only, never the optimistic write`() = runTest {
+        val (g, port) = setup()
+        g.observeVolume(40.0)
+        assertTrue(g.execute(ReceiverCommand.VolumeStep(true)) is GuardResult.Ok)
+        assertEquals(listOf(40.5), port.volumeWrites)
+        // The step base moved, but nothing is published until the receiver reports it.
+        assertEquals(40.5, g.currentVolume!!.absolute, 0.0)
+        assertEquals(40.0, g.volumeFlow.value!!.absolute, 0.0)
+        g.observeVolume(40.5) // receiver MV405 echo
+        assertEquals(40.5, g.volumeFlow.value!!.absolute, 0.0)
+    }
+
+    @Test
+    fun `published volume clears on failed write, invalidation and session end`() = runTest {
+        val (g, port) = setup()
+        g.observeVolume(40.0)
+        port.failNext = IOException("socket closed")
+        g.execute(ReceiverCommand.VolumeStep(true))
+        assertEquals(null, g.volumeFlow.value)
+
+        tick(); g.observeVolume(41.0)
+        g.invalidateVolume()
+        assertEquals(null, g.volumeFlow.value)
+
+        g.observeVolume(41.0)
+        g.endSession()
+        assertEquals(null, g.volumeFlow.value)
+    }
+
+    @Test
+    fun `receiver limit report republishes volume with the lower ceiling`() = runTest {
+        val (g, _) = setup()
+        g.observeVolume(45.0)
+        assertEquals(75.0, g.effectiveCeiling, 0.0)
+        g.observeMaxVolume(60.0)
+        assertEquals(60.0, g.volumeFlow.value!!.maxAbsolute!!, 0.0)
+        assertEquals(60.0, g.effectiveCeiling, 0.0)
+        assertEquals(75.0, g.applicationCeiling, 0.0)
+    }
+
+    @Test
     fun `volume is never written by non-volume commands`() = runTest {
         val (g, port) = setup()
         g.observeVolume(40.0)

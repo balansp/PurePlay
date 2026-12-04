@@ -118,4 +118,7 @@ object PureIcons {
     val Receiver = icon("Receiver", listOf("M3 7.5h18v9H3z", "M6 19v-2.5", "M18 19v-2.5", "M6.5 12h4"), fills = listOf(circle(16f, 12f, 1.6f)))
     val Refresh = icon("Refresh", listOf("M20 12a8 8 0 1 1-2.6-5.9L20 8.5", "M20 3.5v5h-5"))
     val Remove = icon("Remove", listOf("M7 12h10"))
+    val Speaker = icon("Speaker",
+        strokes = listOf("M15.5 8.5a5 5 0 0 1 0 7", "M18.5 5.5a9 9 0 0 1 0 13"),
+        fills = listOf("M3 9.5h3.5L11 5.5v13l-4.5-4H3z"))
 }

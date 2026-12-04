@@ -40,6 +40,13 @@ settings, firmware or factory reset — those operations cannot be expressed.
 | Decrease when unknown | Allowed as one relative step (`MVDOWN` or HEOS `volume_down step=1`) — the safe direction |
 | Failed/timeout write | Volume state invalidated → next increase must re-read |
 | No 0.5 dB channel | Increase refused (HEOS has no verified dB mapping) |
+| Published volume is confirmed only | `volumeFlow` carries receiver-reported values (MV pushes / `MV?` replies). The value just written is kept internally as the next step's base but never shown; failures, timeouts, relative steps, invalidation and session changes clear it |
+
+### Volume overlay
+
+The on-screen overlay only *reads* `ReceiverState.volume` / `volumeCeiling`. It sends no commands;
+key presses still go `MainActivity.onKeyDown → PlayerViewModel.onVolumeKey → ReceiverManager.volumeStep
+→ ReceiverSafetyGuard`, so throttling, the 0.5 dB increment and the ceilings are unchanged.
 
 ### Command safety
 

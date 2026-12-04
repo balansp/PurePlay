@@ -164,6 +164,21 @@ class MockReceiverTest {
     }
 
     @Test
+    fun `overlay volume source follows the receiver echo not the command`() = runBlocking {
+        connect()
+        guard.execute(ReceiverCommand.QueryVolume)
+        eventually { guard.volumeFlow.value?.absolute == 30.0 }
+        assertTrue(guard.execute(ReceiverCommand.VolumeStep(true)) is GuardResult.Ok)
+        eventually { guard.volumeFlow.value?.absolute == 30.5 }
+        // Receiver stops answering: a further write is sent but nothing new is published.
+        delay(200)
+        mock.denonSilent = true
+        guard.execute(ReceiverCommand.VolumeStep(true))
+        delay(300)
+        assertEquals(30.5, guard.volumeFlow.value!!.absolute, 0.0)
+    }
+
+    @Test
     fun `receiver enforced volume limit is respected`() = runBlocking {
         mock.receiverMaxVolume = 50.0
         mock.volume = 49.5
