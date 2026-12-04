@@ -54,6 +54,12 @@ class RemoteTransport(
     private var pollJob: Job? = null
     private var pendingHeosLoad: Pair<Track, String>? = null
     @Volatile private var lastPosition: Long = 0
+    /**
+     * Furthest position reported for the current track. Natural completion is judged on this, not on
+     * [lastPosition]: renderers commonly report RelTime/cur_pos 0 once a track has ended, which made
+     * every natural end look like an early stop.
+     */
+    @Volatile private var furthestPosition: Long = 0
     @Volatile private var lastDuration: Long? = null
     @Volatile private var wasPlaying = false
     @Volatile private var userStopped = false
@@ -77,6 +83,7 @@ class RemoteTransport(
         userStopped = false
         wasPlaying = false
         lastPosition = startPositionMs
+        furthestPosition = startPositionMs
         lastDuration = track.durationMs
         val url = publisher.publish(track, mime)
         // DLNA only: HEOS play_stream documents no metadata/artwork parameters.
@@ -158,6 +165,7 @@ class RemoteTransport(
         if (!canSeek) throw UnsupportedOperationException("Seeking is not supported over HEOS")
         guard.execute(ReceiverCommand.Seek(positionMs)).orThrow()
         lastPosition = positionMs
+        furthestPosition = positionMs
         _events.tryEmit(TransportEvent.Position(positionMs, lastDuration))
     }
 
@@ -183,7 +191,7 @@ class RemoteTransport(
     private suspend fun pollOnce() {
         (guard.execute(ReceiverCommand.QueryPosition) as? GuardResult.Ok)?.value?.let { v ->
             val p = v as? PositionInfo ?: return@let
-            p.relTimeMs?.let { lastPosition = it }
+            p.relTimeMs?.let { lastPosition = it; furthestPosition = maxOf(furthestPosition, it) }
             p.durationMs?.takeIf { it > 0 }?.let { lastDuration = it }
             _events.emit(TransportEvent.Position(lastPosition, lastDuration))
         }
@@ -200,7 +208,7 @@ class RemoteTransport(
         wasPlaying = false
         stopPolling()
         val d = lastDuration
-        if (d == null || lastPosition >= d - END_TOLERANCE_MS) _events.emit(TransportEvent.Completed)
+        if (d == null || furthestPosition >= d - END_TOLERANCE_MS) _events.emit(TransportEvent.Completed)
         else _events.emit(TransportEvent.Status(PlaybackStatus.STOPPED))
     }
 
@@ -209,7 +217,7 @@ class RemoteTransport(
         if (session.heosPid != null && m.attributes["pid"] != session.heosPid) return
         when (m.command) {
             "event/player_now_playing_progress" -> {
-                m.attributes["cur_pos"]?.toLongOrNull()?.let { lastPosition = it }
+                m.attributes["cur_pos"]?.toLongOrNull()?.let { lastPosition = it; furthestPosition = maxOf(furthestPosition, it) }
                 m.attributes["duration"]?.toLongOrNull()?.takeIf { it > 0 }?.let { lastDuration = it }
                 if (kind == TransportKind.HEOS) _events.emit(TransportEvent.Position(lastPosition, lastDuration))
             }

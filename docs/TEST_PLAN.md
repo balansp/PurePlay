@@ -7,7 +7,7 @@ Run everything with:
 ```
 
 All automated tests run on the JVM (plain JUnit, kotlinx-coroutines-test, Turbine, Robolectric 4.16
-for Room/Compose). No emulator, device or real receiver is touched. **Last run: 244 tests, 0
+for Room/Compose). No emulator, device or real receiver is touched. **Last run: 249 tests, 0
 failures, 0 skipped.** The mock-receiver suite was re-run 10× and the HTTP suite 3× to check for
 flakiness (all passed after fixing the races described below).
 
@@ -25,7 +25,7 @@ flakiness (all passed after fixing the races described below).
 | `DlnaAndDiscoveryTest` | 11 | Device description, XXE refusal, SOAP envelope/response/fault, time parsing, protocol-info negotiation, DIDL escaping, SSDP, AVR-X1800H identification, Denon status parsing (incl. `MS` sound-mode reports) |
 | `ReceiverSafetyGuardTest` | 27 | Published volume is receiver-confirmed only and cleared on failure/disconnect, MVMAX republish, volume scale conversion, 75 ceiling, receiver limit, stale/unknown rejection, rate limiting, allowlist validation, identity gating, epoch discard, timeouts, bounded retries, external changes, sound-mode allowlist/rate limit/no retry/no volume, sound-mode report mapping |
 | `MediaHttpServerTest` (real sockets) | 13 | SHA-256 equality, full GET, ranges (open/suffix/clamped), reassembly hash, HEAD, 416 cases, DLNA headers, unauthorized tokens and traversal, revocation, non-LAN 403, concurrency + 503, interrupted clients, 256 MB sparse file |
-| `MockReceiverTest` (simulated AVR) | 35 | See below |
+| `MockReceiverTest` (simulated AVR) | 38 | See below |
 | `PlayerScreenTest` (Robolectric Compose) | 16 | Main player, 64 dp button, gestures (left/right; vertical, short & diagonal ignored), playlist icon (48 dp, beside the folder icon), shuffle/repeat cycling, play/pause, error/empty states, accessibility actions, sound-mode row (48 dp, hidden for local playback, disabled while unknown/pending, no overlapping touch targets) and selector |
 | `FolderAndDeviceUiTest` (Robolectric Compose) | 13 | Folder navigation/counts/breadcrumb, clickable and deeply nested breadcrumbs, tri-state select all, Play all / Shuffle & play with and without selection, rapid presses, empty/unreadable folders, recursive selection → 9 tracks without duplicates, single file add, search, device selector, manual IP validation |
 | `VolumeOverlayTest` (Robolectric Compose) | 7 | Overlay size, confirmed value / `--`, 2 s dismissal with timer reset, hide on disconnect, touch pass-through, Active Playlist positioning (8 dp, centred), progress over effective range and clamping |
@@ -64,6 +64,8 @@ end-to-end path (SAF-like file → `MediaHttpServer` → renderer) is verified b
 | Disconnection / reconnection | `disconnection clears the mode and reconnection only reads it` |
 | Lossless playback unaffected | `sound mode change leaves lossless playback untouched` |
 | Playlist interactions send no volume command, never delete files | `playlist interactions only issue playback commands and never touch volume` |
+| Natural completion when the renderer resets RelTime / cur_pos to 0 after ending (DLNA and HEOS); mid-track receiver stop is not completion | `natural end is completion even when the renderer resets its position after stopping`, `receiver stopping mid track is not completion` |
+| History, summary and Next through the real controller + simulated AVR (auto-advance, skip, shuffle, Repeat All cycle reset) | `history and summary follow natural completion, automatic advance, skips, shuffle and repeat` |
 
 ### Defects found by the tests and fixed
 
@@ -71,6 +73,9 @@ end-to-end path (SAF-like file → `MediaHttpServer` → renderer) is verified b
 2. Denon status lines and disconnect notifications travelled on two flows; a late `MV` line could
    re-populate volume after a disconnect. Now one ordered stream.
 3. Natural sort compared leading zeros before the rest of the name.
+4. Natural track ends were classified as early stops when the renderer reported position 0 after
+   stopping, so no completion was recorded and playback did not auto-advance. Completion is now
+   judged on the furthest position reached.
 
 ## Not automated
 

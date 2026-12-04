@@ -48,6 +48,8 @@ class MockReceiver(
     @Volatile var heosMalformedNext = false
     @Volatile var dlnaDelayMs = 0L
     @Volatile var denonSilent = false
+    /** Like many real renderers: once a track ends, RelTime / cur_pos read 0 again. */
+    @Volatile var resetPositionOnEnd = false
     /** Applies MS changes but sends no MS event (forces the MS? fallback). */
     @Volatile var soundModeEventsSilent = false
     /** MS parameters this simulated input/speaker setup refuses (the AVR only re-reports the current mode). */
@@ -227,9 +229,19 @@ class MockReceiver(
         positionMs = (positionMs + ms).coerceAtMost(durationMs)
         broadcastHeos("""{"heos":{"command":"event/player_now_playing_progress","message":"pid=$pid&cur_pos=$positionMs&duration=$durationMs"}}""")
         if (positionMs >= durationMs) {
+            if (resetPositionOnEnd) {
+                positionMs = 0
+                broadcastHeos("""{"heos":{"command":"event/player_now_playing_progress","message":"pid=$pid&cur_pos=0&duration=$durationMs"}}""")
+            }
             transportState = "STOPPED"
             broadcastHeos("""{"heos":{"command":"event/player_state_changed","message":"pid=$pid&state=stop"}}""")
         }
+    }
+
+    /** Receiver stops on its own mid-track (input change, power, another app). */
+    fun interruptPlayback() {
+        transportState = "STOPPED"
+        broadcastHeos("""{"heos":{"command":"event/player_state_changed","message":"pid=$pid&state=stop"}}""")
     }
 
     private fun fmt(ms: Long): String { val s = ms / 1000; return "%d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60) }

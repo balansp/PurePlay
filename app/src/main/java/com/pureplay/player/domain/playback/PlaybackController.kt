@@ -364,8 +364,10 @@ class PlaybackController(
 
     private suspend fun loadCurrent(playWhenReady: Boolean, startPositionMs: Long) {
         val track = _state.value.queue.firstOrNull { it.id == engine.currentId } ?: return
+        val next = engine.peekNext(_state.value.repeat)
         _state.update { s ->
-            s.copy(playback = s.playback.copy(
+            // Next target changes together with the current track (not after the receiver load).
+            s.copy(nextTrackId = next, playback = s.playback.copy(
                 currentTrack = track,
                 positionMs = startPositionMs,
                 durationMs = track.durationMs ?: 0,

@@ -11,6 +11,7 @@ import com.pureplay.player.domain.safety.ReceiverCommand
 import com.pureplay.player.domain.safety.ReceiverSafetyGuard
 import com.pureplay.player.domain.safety.SafetyPolicy
 import com.pureplay.player.domain.soundmode.SoundMode
+import com.pureplay.player.ui.playlist.text
 import com.pureplay.player.domain.soundmode.SoundModeResult
 import com.pureplay.player.domain.soundmode.SoundModeSync
 import com.pureplay.player.network.MediaUrlPublisher
@@ -583,5 +584,74 @@ class MockReceiverTest {
         assertEquals(30.0, mock.volume, 0.0)
         assertTrue(queue.all { File(it.uri).exists() }) // removal never deletes the file
         assertEquals(2, c.state.value.queue.size)
+    }
+
+    // ---------------- Natural completion → playback history ----------------
+
+    @Test
+    fun `natural end is completion even when the renderer resets its position after stopping`() = runBlocking {
+        for (dlna in listOf(true, false)) {
+            mock.resetPositionOnEnd = true
+            val (t, events) = connect(dlna)
+            t.load(track("01 Aalochane.flac"), 0, true)
+            if (!dlna) t.play()
+            eventually { mock.transportState == "PLAYING" }
+            delay(250) // receiver reported PLAYING
+            mock.advance(6_000); delay(250)
+            mock.advance(4_000)
+            eventually { events.any { it == TransportEvent.Completed } }
+            sessions.removeAt(sessions.lastIndex).close()
+            guard.endSession()
+        }
+    }
+
+    @Test
+    fun `receiver stopping mid track is not completion`() = runBlocking {
+        val (t, events) = connect()
+        t.load(track(), 0, true)
+        eventually { mock.transportState == "PLAYING" }
+        delay(250)
+        mock.advance(3_000); delay(250)
+        mock.interruptPlayback()
+        eventually { events.any { it == TransportEvent.Status(com.pureplay.player.domain.model.PlaybackStatus.STOPPED) } }
+        assertTrue(events.none { it == TransportEvent.Completed })
+    }
+
+    @Test
+    fun `history and summary follow natural completion, automatic advance, skips, shuffle and repeat`() = runBlocking {
+        mock.resetPositionOnEnd = true
+        val (t, _) = connect()
+        val songs = listOf(track("01 Aalochane.flac"), track("02 Kanasalu.flac"), track("03 Belageddu.flac"))
+        val c = com.pureplay.player.domain.playback.PlaybackController(scope, com.pureplay.player.testutil.FakePersistence(), com.pureplay.player.domain.shuffle.ShuffleEngine(Random(5)), t)
+        c.restore()
+        c.playNow(songs)
+        suspend fun finishCurrent() {
+            val id = c.state.value.playback.currentTrack!!.id
+            eventually { mock.transportState == "PLAYING" && mock.currentUri != null }
+            delay(250)
+            mock.advance(10_000)
+            // Advanced automatically and the controller operation finished (next target refreshed).
+            eventually { c.state.value.let { s -> s.playback.currentTrack?.id.let { cur -> cur != id && cur != s.nextTrackId } } }
+        }
+        finishCurrent()
+        // Recorded before advancing; summary and statuses update immediately.
+        val ui = com.pureplay.player.ui.player.PlayerViewModel.toPlaylist(c.state.value)
+        assertEquals("3 songs · 1 played · 2 remaining", ui.summary.text())
+        val status = ui.entries.filterIsInstance<com.pureplay.player.domain.playlist.PlaylistEntry.Song>().associate { it.title to it.status }
+        assertEquals(com.pureplay.player.domain.playlist.SongStatus.PLAYED, status["Aalochane"])
+        assertEquals(com.pureplay.player.domain.playlist.SongStatus.PLAYING, status["Kanasalu"])
+        assertEquals(com.pureplay.player.domain.playlist.SongStatus.NEXT, status["Belageddu"])
+        // Manual skip is not completion.
+        c.next()
+        assertEquals(setOf(songs[0].id), c.state.value.completedIds)
+        // Shuffle All + Repeat All: finishing the last song of the cycle starts a new one (history reset),
+        // then completions accumulate again without duplicates.
+        c.cycleShuffle(); c.cycleRepeat()
+        finishCurrent()
+        assertEquals(emptySet<String>(), c.state.value.completedIds)
+        val first = c.state.value.playback.currentTrack!!.id
+        finishCurrent()
+        assertEquals(setOf(first), c.state.value.completedIds)
+        assertTrue(volumeWrites.isEmpty())
     }
 }
