@@ -1,0 +1,117 @@
+# PurePlay UI Specification
+
+Original monochrome dark UI inspired by Poweramp Classic's compact playback layout. No proprietary
+assets or skins are used; all icons are original vectors in `ui/theme/PureIcons.kt`.
+
+![Player and playlist](screenshots/player_and_playlist.png)
+
+*Rendered from `PlayerAndPlaylistSideBySide` by `ScreenshotTest` (Robolectric native graphics).
+The artwork shows the placeholder because no copyrighted artwork is bundled.*
+
+## Colour palette
+
+| Token | Hex | Use |
+|---|---|---|
+| Background | `#101010` | Screen background |
+| Surface | `#242424` | Play/pause circle, folder header bars, dialogs, artwork placeholder |
+| Text primary | `#FFFFFF` | Titles, track names |
+| Text secondary | `#CCCCCC` | Artist/album, quality line, times, receiver name |
+| Disabled | `#777777` | Shuffle/repeat off, disabled controls |
+| Divider | `#333333` | Seek-bar track, dividers |
+| Now playing | `#303030` | Current playlist row, selected rows |
+| Active | `#FFFFFF` | Enabled controls, progress |
+
+No blue/green, gradients, decorative shadows, dynamic colour or heavy rounded cards. Artwork and
+rows use at most 6 dp corners.
+
+## Main player (default screen)
+
+Top to bottom, edge-to-edge with system-inset padding (`safeDrawingPadding`):
+
+1. **Header (52 dp)** — stacked-folder icon (left, opens folder browser); receiver name in
+   secondary text and cast icon (right, opens device selector). Cast icon is white when connected,
+   grey otherwise. "Connecting…" / "Not connected" replace the name transiently.
+2. **Artwork region** (fills remaining height) — square artwork anchored under the header,
+   `ContentScale.Fit` (original aspect ratio preserved), embedded art via Coil, monochrome note
+   placeholder otherwise. The playlist replaces *only this region* and uses its full height.
+3. **Track info** — title (22 sp semibold), "Album · Artist" (16 sp secondary), quality line
+   (14 sp secondary, e.g. `FLAC · 16-bit / 44.1 kHz`, `DSD64 · 2.8224 MHz`). Only values read from
+   the file are shown. Tapping the quality line opens the audio-information dialog.
+4. **Seek bar** — 4 dp white progress on `#333333`, tap or drag to seek (disabled when the
+   transport cannot seek), elapsed time left, duration right.
+5. **Controls** — Shuffle · Previous · **Play/Pause** · Next · Repeat. Play/pause: 64×64 dp circle,
+   `#242424`, solid white 32 dp icon, no border/shadow.
+
+Explicitly absent: volume slider, bottom navigation, playlist preview/handle, home screen, EQ/DSP,
+FABs, overflow menus.
+
+## Gestures (artwork region)
+
+| Gesture | Action | Threshold |
+|---|---|---|
+| Swipe up on artwork | Show playlist | ≥ 72 dp vertical, ≥ 1.5× horizontal |
+| Swipe left on artwork | Next track | ≥ 72 dp horizontal, ≥ 1.5× vertical |
+| Swipe right on artwork | Previous track | same |
+| Pull down at top of playlist | Restore artwork | ≥ 80 dp of unconsumed downward scroll at the top |
+| Back | Restore artwork | — |
+
+Diagonal or short drags do nothing (tested). Playlist scrolling uses nested scroll, so dismissal
+only triggers once the list is at the top.
+
+**Accessible alternatives:** the artwork exposes custom accessibility actions *Show playlist*,
+*Next track*, *Previous track*; the playlist exposes *Hide playlist*; each track exposes *Remove
+from playlist*. The seek bar supports `SetProgress`.
+
+## Playlist
+
+* Hierarchical, natural order, never sorted by title.
+* Folder header rows: `#242424` bar, small folder icon, name; nested levels indent 14 dp.
+* The common prefix shared by all tracks (e.g. `Music/A.R. Rahman`) is hidden, so headers start at
+  album level as in the reference design.
+* Track rows: small note icon + title (tag title, or filename without leading track number).
+* Current track: `#303030` background, semibold, waveform indicator at the right (white while
+  playing, grey when paused).
+* Opens scrolled to the current track. Tap plays; long-press ▸ *Remove from playlist*.
+
+## Shuffle and repeat icons
+
+| Mode | Icon | Tint |
+|---|---|---|
+| SHUFFLE_ALL_SONGS | Crossing arrows | White |
+| SHUFFLE_FOLDERS | Folder outline with arrows inside | White |
+| SHUFFLE_SONGS_WITHIN_FOLDERS | Music note + crossing arrows | White |
+| SHUFFLE_OFF | Crossing arrows | Grey (`#777777`), no strike-through |
+| Repeat off / all / one | Loop arrows / loop arrows / loop arrows with "1" | Grey / White / White |
+
+Each change shows a short toast with the mode name and is persisted.
+
+## Folder browser (full screen)
+
+* Top bar: back (up one level / close), current folder name, search toggle (filters current folder).
+* Breadcrumb under the bar when nested.
+* Roots list = folders the user granted via the Android folder picker; **Add music folder** row.
+* Rows: checkbox, folder or note icon, name; folders show "N folders · M songs" (immediate children).
+* Tap folder name ▸ navigate; checkbox ▸ select (folders are recursive); tap file ▸ select.
+* Bottom bar when something is selected: "N selected", **Add to playlist**, **Play now**.
+* Last location is restored on the next visit.
+
+## Device selector (dialog)
+
+"Play on" title with refresh; *This phone* (local, labelled "not bit-perfect"); discovered
+receivers (AVR-X1800H labelled with model and IP); status message; manual IPv4 field + Find
+(validated). Selecting a receiver authorises it.
+
+## Audio information dialog
+
+Two sections — **Source file (verified from file)**: filename, format, bit depth, sample rate,
+bitrate, channels, duration, size, source resolution; **Delivery**: transport, transcoding
+("None — original file bytes"), served MIME type, whether the receiver advertised the format,
+receiver-reported input resolution ("Not reported" — no documented query exists). Unknown values
+read "Unknown". A footnote explains that receiver DSP (Audyssey, bass management) may alter
+decoded audio, so no bit-perfect claim is made.
+
+## App icon
+
+Adaptive icon: the supplied black-disc/play artwork (`drawable-nodpi/ic_launcher_art.png`) inset
+16 % on a black background so the whole disc stays in the safe zone; themed (monochrome) icon uses
+the vector ring-and-play mark.

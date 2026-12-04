@@ -1,0 +1,134 @@
+# Receiver Protocols — HEOS CLI, UPnP/DLNA, Denon Control
+
+## Sources consulted
+
+| Source | Used for |
+|---|---|
+| *HEOS CLI Protocol Specification* v1.17 (Denon/D&M, `rn.dmglobal.com/usmodel/HEOS_CLI_ProtocolSpecification-Version-1.17.pdf`) and the 2016 edition on `assets.denon.com` | All HEOS command syntax, responses, events, error codes |
+| UPnP Device Architecture 1.1; UPnP AV AVTransport:1 / ConnectionManager:1 service templates | SSDP, device description, SOAP actions, error codes |
+| Denon AVR control protocol (serial/IP, TCP 23) — master-volume (`MV`) section | 0.5 dB volume commands and `MVMAX` |
+| *Denon AVR-X1800H Owner's Manual* | Volume scale (80 = 0 dB), Volume Limit setting, Network Control |
+
+Nothing outside these documents is sent. Where a document is ambiguous the behaviour is marked
+**unverified** and must be confirmed with the physical checklist in [TEST_PLAN.md](TEST_PLAN.md).
+
+## HEOS CLI (TCP 1255)
+
+* Framing: commands `heos://group/command?attr=value&…` terminated by `\r\n`; responses are JSON
+  objects terminated by `\r\n` (spec §3).
+* `&`, `=`, `%` inside values are encoded `%26`, `%3D`, `%25` (spec §3.1) — `HeosCommands.encode/decode`.
+* A response with message `command under process` is provisional; the real response follows (§3.2).
+  `HeosClient` keeps waiting for it.
+* Command names in the spec's own examples contain stray spaces (`" player/ get_volume "`); the
+  parser normalises them.
+* One command in flight at a time (mutex); 5 s timeout; malformed lines are dropped.
+
+### Allowlist (the only commands PurePlay can build or send)
+
+| Command | Purpose |
+|---|---|
+| `system/register_for_change_events?enable=on` | Receive state/progress/volume events |
+| `system/heart_beat` | Reserved for keep-alive |
+| `player/get_players` | Discovery and identification (name, pid, model, serial, ip) |
+| `player/get_player_info?pid=` | Identification |
+| `player/get_play_state?pid=` | Transport state (HEOS transport) |
+| `player/set_play_state?pid=&state=play|pause|stop` | Transport control (HEOS transport) |
+| `player/get_now_playing_media?pid=` | Read-only |
+| `player/get_volume?pid=` | Read-only |
+| `player/volume_down?pid=&step=1` | Fallback volume **decrease only** |
+| `browse/play_stream?pid=&url=` | Play URL (spec 4.4.10, `url` must be last) |
+
+Not present and impossible to build: `set_volume`, `volume_up`, `set_mute`, `reboot`, account
+sign-in, `check_update`, `set_play_mode`, group/zone commands, any system or setup command.
+`play_stream` additionally only accepts URLs matching
+`http://<host>/media/<22-char token>[.ext]`.
+
+### Events consumed
+
+`event/player_state_changed` (state), `event/player_now_playing_progress` (`cur_pos`, `duration` in
+ms), `event/player_playback_error` (shown to the user). Others are ignored.
+
+### HEOS limitations that shaped the design
+
+* **No seek command** exists in the CLI. With the HEOS transport, seeking is disabled in the UI.
+* **Volume is 0–100 integer, step 1–10.** No documented mapping to the Denon dB scale and no
+  0.5 dB resolution → PurePlay never *raises* volume through HEOS.
+* `play_stream` starts playback immediately, so PurePlay defers it until the user presses play.
+* The CLI does not report the input signal format → "Receiver input resolution: Not reported".
+* Format support for Play URL is not advertised by the protocol. **Unverified** for 24/192 FLAC,
+  ALAC and DSD over HEOS URL playback.
+
+## UPnP / DLNA
+
+### Discovery (read-only)
+
+SSDP `M-SEARCH` to `239.255.255.250:1900` (or unicast to a manual IP), `MX: 2`, for
+`urn:schemas-upnp-org:device:MediaRenderer:1` and `urn:schemas-denon-com:device:ACT-Denon:1`.
+`LOCATION` descriptions are fetched with an XXE-safe DOM parser; embedded devices are searched for
+the MediaRenderer. Denon devices are additionally queried with HEOS `get_players` (read-only).
+
+### Identification
+
+* AVR-X1800H: model string matches `AVR[- ]?X1800H` (description `modelName` or HEOS `model`).
+* Identity for authorisation/reconnection: same **UDN** (preferred) or **serial number**. A device
+  at the same IP with a different UDN fails closed.
+
+### AVTransport actions used
+
+`SetAVTransportURI` (with DIDL-Lite metadata and `protocolInfo`), `Play` (Speed 1), `Pause`,
+`Stop`, `Seek` (`Unit=REL_TIME`, `H:MM:SS`), `GetPositionInfo`, `GetTransportInfo`.
+ConnectionManager: `GetProtocolInfo` (sink list) — used to verify format support **before** playing.
+SOAP faults surface the UPnP error code (e.g. 714 Illegal MIME-type).
+
+### Format negotiation
+
+| File | MIME candidates accepted from the sink list (`http-get` only) |
+|---|---|
+| FLAC | `audio/flac`, `audio/x-flac` |
+| WAV | `audio/wav`, `audio/x-wav`, `audio/wave` |
+| AIFF | `audio/aiff`, `audio/x-aiff` |
+| ALAC/AAC (.m4a) | `audio/mp4`, `audio/x-m4a`, `audio/m4a` (+`audio/x-alac`) |
+| DSF / DFF | `audio/dsf`, `audio/x-dsf`, `audio/dff`, `audio/x-dff`, `audio/x-dsd` |
+
+If the sink list exists and none match, playback is refused with a clear message — no
+transcoding. If no sink list is available the file's canonical MIME type is used and the dialog
+says "Not reported".
+
+### Completion detection
+
+No GENA subscription (would require a callback server). While playing, PurePlay polls
+`GetPositionInfo` + `GetTransportInfo` once per second. `PLAYING → STOPPED/NO_MEDIA_PRESENT`
+within 5 s of the duration (or with unknown duration) and not caused by the user = completion.
+Polling stops when paused/stopped.
+
+## Embedded HTTP server
+
+| Property | Behaviour |
+|---|---|
+| Methods | `GET`, `HEAD` (others 405) |
+| Ranges | Single range → 206 + `Content-Range`; unsatisfiable/malformed → 416 `bytes */size`; multiple → 200 full |
+| Headers | Correct `Content-Length`, `Content-Type`, `Accept-Ranges: bytes`, `transferMode.dlna.org`, `contentFeatures.dlna.org` (on request, `DLNA.ORG_OP=01`) |
+| URLs | `/media/<base64url 128-bit token>.<ext>`; anything else 404 (no traversal possible) |
+| Clients | Loopback / RFC 1918 / link-local / IPv6 ULA only (others 403); bound to the Wi-Fi IPv4 |
+| Concurrency | ≤ 8 worker threads; excess connections get 503 |
+| Streaming | 64 KB buffered copy from a seeked file descriptor; never loads whole files |
+| Lifetime | Started with a receiver session, stopped on disconnect; only the current track is published |
+
+## Denon control protocol (TCP 23)
+
+* CR-terminated ASCII. Allowlist: `MV?`, `MV<NN>`/`MV<NN5>` (absolute), `MVDOWN`. Nothing else.
+* Responses parsed: `MV455` → 45.5, `MV45` → 45.0, `MVMAX 80` → receiver max 80.0.
+* Scale: 0–98 in 0.5 steps; **80 = 0 dB**, so **75 = −5 dB** (application ceiling).
+* ≥ 50 ms spacing between commands.
+* The AVR pushes `MV…` lines when volume changes from any source (remote, knob, other apps) —
+  these update the guard's volume state.
+* **Caveat:** many Denon models allow only one control connection on port 23. If another app holds
+  it, PurePlay reports "Volume control unavailable" and refuses volume increases.
+
+## Assumptions to verify on hardware
+
+1. AVR-X1800H exposes a UPnP MediaRenderer with AVTransport and ConnectionManager.
+2. Its sink protocol info lists FLAC up to 24/192 and which MIME it expects for ALAC/DSD.
+3. `MVMAX` reflects the configured Volume Limit.
+4. Port 23 accepts a connection while HEOS is also connected.
+5. DLNA renderer state transitions on track end are `PLAYING → STOPPED`.

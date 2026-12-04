@@ -1,0 +1,77 @@
+# Implementation Status
+
+Legend — **Tested**: covered by passing automated tests in this repository. **Simulated**: tested
+only against the mock receiver. **Built, untested on device**: compiles and is wired up, but needs a
+physical Android device. **Physically unverified**: requires the real AVR-X1800H.
+
+Environment used: macOS 26.6 (arm64), JDK 21, Android SDK 36, Gradle 8.13. No emulator image or
+physical device was available; no real receiver was contacted.
+
+## Build
+
+| Item | Result |
+|---|---|
+| `assembleDebug` | ✅ `app-debug.apk` — 41.3 MB (debuggable, unminified) |
+| `assembleRelease` | ✅ `app-release-unsigned.apk` — 4.45 MB (R8 + resource shrinking), measured |
+| `lintDebug` | ✅ 0 errors; remaining warnings are newer-dependency notices, KTX suggestions, the intentionally exported Media3 service, and cleartext traffic (required for LAN UPnP) |
+| `testDebugUnitTest` | ✅ 154 tests, 0 failures |
+| Release on device | ⚠️ Not run — R8 keep rules rely on library consumer rules (Hilt, Room, Media3) and must be smoke-tested |
+
+## Phases
+
+| Phase | Status |
+|---|---|
+| 1 Project, architecture, dependencies, build | ✅ Done |
+| 2 Theme, player, playlist, folder browser, previews | ✅ Done; previews + rendered screenshot |
+| 3 SAF access, recursive scan, metadata, persistent playlist | ✅ Done; SAF itself untested on device |
+| 4 Shuffle/repeat engine, playback state | ✅ Done, tested |
+| 5 Embedded HTTP server + lossless tests | ✅ Done, tested (SHA-256) |
+| 6 HEOS/DLNA adapters, discovery, simulated receiver | ✅ Done, simulated |
+| 7 ReceiverSafetyGuard, hardware volume | ✅ Guard tested; key routing untested on device |
+| 8 Foreground service, MediaSession, lifecycle | ✅ Built; untested on device |
+| 9 Integration/UI tests, accessibility, performance | ✅ JVM/Robolectric; no device profiling |
+| 10 Build verification, release prep, docs | ✅ Done |
+
+## Feature matrix
+
+| Feature | Status |
+|---|---|
+| Monochrome theme, main player layout, controls, 64 dp play button | Tested (Robolectric UI) |
+| Artwork gestures (up/left/right), playlist pull-down dismissal, accessible alternatives | Tested (Robolectric UI) |
+| Embedded artwork extraction (Coil + MediaMetadataRetriever) | Built, untested on device |
+| Hierarchical playlist, current-track highlight + indicator, auto-scroll, tap, remove | Tested |
+| Folder browser: navigation, counts, search, multi/recursive select, Add/Play now | Tested with in-memory tree; SAF provider untested on device |
+| Persistable SAF grants, SD cards, last location | Built, untested on device |
+| Natural ordering, depth-first traversal, de-duplication | Tested |
+| Queue persistence (Room), modes/position (DataStore), restore without autoplay | Tested (Room via Robolectric; DataStore built) |
+| Four shuffle modes, three repeat modes, history, toasts, persistence | Tested |
+| Native metadata (FLAC/WAV/AIFF/DSF/ALAC) | Tested with synthesized headers |
+| Audio information dialog | Built; row logic covered indirectly |
+| Embedded HTTP server (ranges, 416, HEAD, tokens, LAN-only, limits) | Tested (real sockets) |
+| Original-file delivery (SHA-256) | Tested (HTTP + simulated renderer download) |
+| SSDP discovery, description parsing, AVR-X1800H identification | Parsing tested; live multicast untested |
+| DLNA AVTransport playback/seek/position/completion | Simulated |
+| HEOS Play URL playback, events, completion | Simulated |
+| Format verification via ConnectionManager sink list; refusal instead of transcoding | Simulated |
+| Denon `MV` 0.5 dB volume, `MVMAX` limit, external changes | Simulated |
+| ReceiverSafetyGuard (ceiling, stale, rate, allowlist, epochs, retries) | Tested |
+| Identity verification and auto-reconnect without side effects | Logic tested/simulated; live untested |
+| Hardware volume keys → receiver (foreground) | Built, untested on device |
+| Hardware volume keys in background / lock screen (MediaSession remote volume) | **Not claimed** — untested on device |
+| Foreground service, notification, lock-screen controls | Built, untested on device |
+| Wi-Fi/wake locks only while remote streaming | Built, untested on device |
+| Local phone playback (ExoPlayer) | Built, untested on device; never labelled bit-perfect |
+| App icon (supplied artwork, adaptive) | Built |
+| **Everything involving the physical AVR-X1800H** | **Physically unverified** — see TEST_PLAN checklist |
+
+## Known limitations
+
+* HEOS CLI has no seek; with the HEOS transport the seek bar is disabled.
+* Receiver-reported input resolution is shown as "Not reported" (no documented query used).
+* No gapless transitions on the receiver (`SetNextAVTransportURI` not used).
+* DLNA completion uses 1 s polling while playing (no GENA subscription).
+* Denon port 23 commonly allows one client; if busy, volume increases are refused.
+* Folder counts are immediate children only; browser search filters the current folder only.
+* `MediaStore` is not used — SAF tree grants are the single library source (keeps permissions minimal).
+* Android 16+/17 local-network permission changes: target SDK is 36; re-check when targeting 37.
+* Instrumented (on-device) tests are not included; UI tests run under Robolectric.
