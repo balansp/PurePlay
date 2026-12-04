@@ -22,6 +22,9 @@ data class SequenceItem(val id: String, val folderKey: String)
  * - Repeat ALL starts a new cycle (re-shuffled for shuffle modes) once the cycle is exhausted.
  * - Repeat OFF ends playback after the last track of the cycle.
  * - Previous uses play history first, so it returns to what was actually heard.
+ * - [peekNext] reports what [next] would play on automatic advance without changing anything. For a
+ *   shuffled Repeat ALL wrap the next cycle is generated once at peek time and then used by [next],
+ *   so the reported next track is the one that actually plays.
  */
 class ShuffleEngine(private val random: Random = Random.Default) {
 
@@ -37,16 +40,27 @@ class ShuffleEngine(private val random: Random = Random.Default) {
     private var order: MutableList<String> = mutableListOf()
     private var cursor: Int = -1
     private val history = ArrayDeque<String>()
+    /** Next shuffled cycle, prepared by [peekNext] at the end of a Repeat ALL cycle. */
+    private var pendingCycle: List<String>? = null
+
+    /** Incremented whenever a new Repeat ALL / wrap cycle starts. */
+    var cycle: Int = 0
+        private set
 
     val currentId: String? get() = order.getOrNull(cursor)
     val upcoming: List<String> get() = if (cursor < 0) order.toList() else order.drop(cursor + 1)
     val orderSnapshot: List<String> get() = order.toList()
     val historySnapshot: List<String> get() = history.toList()
 
-    /** Replace the queue entirely (e.g. "Play now"), optionally starting at [startId]. */
-    fun reset(newItems: List<SequenceItem>, newMode: ShuffleMode, startId: String? = null) {
+    /**
+     * Replace the queue entirely (e.g. "Play now"), optionally starting at [startId]. [played] are
+     * tracks already completed in the current cycle (restored history); in shuffle modes they are
+     * kept out of the upcoming order.
+     */
+    fun reset(newItems: List<SequenceItem>, newMode: ShuffleMode, startId: String? = null, played: Collection<String> = emptyList()) {
         items = newItems
         mode = newMode
+        pendingCycle = null
         history.clear()
         order = mutableListOf()
         cursor = -1
@@ -56,13 +70,17 @@ class ShuffleEngine(private val random: Random = Random.Default) {
             order = generate(newItems, anchor = null).toMutableList()
             cursor = 0
         } else {
-            rebuild(start ?: newItems.first().id, playedPrefix = emptyList())
+            val first = start ?: newItems.first().id
+            val ids = played.toHashSet()
+            val prefix = if (mode == ShuffleMode.SHUFFLE_OFF) emptyList() else newItems.map { it.id }.filter { it in ids && it != first }
+            rebuild(first, playedPrefix = prefix)
         }
     }
 
     fun setMode(newMode: ShuffleMode) {
         if (newMode == mode) return
         mode = newMode
+        pendingCycle = null
         val current = currentId ?: return
         val prefix = if (newMode == ShuffleMode.SHUFFLE_OFF) emptyList() else order.take(cursor)
         rebuild(current, prefix)
@@ -93,16 +111,32 @@ class ShuffleEngine(private val random: Random = Random.Default) {
         val wraps = repeat == RepeatMode.ALL || (repeat == RepeatMode.ONE && !automatic)
         if (!wraps) return null
         pushHistory(current)
-        if (mode == ShuffleMode.SHUFFLE_OFF) {
-            order = items.map { it.id }.toMutableList()
-        } else {
-            val fresh = generate(items, anchor = null).toMutableList()
-            // Avoid hearing the same track twice in a row across a cycle boundary.
-            if (fresh.size > 1 && fresh.first() == current) fresh.add(fresh.removeAt(0))
-            order = fresh
-        }
+        order = nextCycle(current).toMutableList()
+        pendingCycle = null
         cursor = 0
+        cycle++
         return currentId
+    }
+
+    /**
+     * The track [next] would make current on automatic advance, or null when playback would end.
+     * Repeat ONE → the current track.
+     */
+    fun peekNext(repeat: RepeatMode): String? {
+        val current = currentId ?: return null
+        if (repeat == RepeatMode.ONE) return current
+        order.getOrNull(cursor + 1)?.let { return it }
+        if (repeat != RepeatMode.ALL) return null
+        return nextCycle(current).firstOrNull()
+    }
+
+    private fun nextCycle(current: String): List<String> {
+        if (mode == ShuffleMode.SHUFFLE_OFF) return items.map { it.id }
+        val fresh = (pendingCycle ?: generate(items, anchor = null)).toMutableList()
+        // Avoid hearing the same track twice in a row across a cycle boundary.
+        if (fresh.size > 1 && fresh.first() == current) fresh.add(fresh.removeAt(0))
+        pendingCycle = fresh
+        return fresh
     }
 
     /** Go back to the previously heard track. Returns null when there is nothing earlier. */
@@ -138,6 +172,7 @@ class ShuffleEngine(private val random: Random = Random.Default) {
     fun onQueueChanged(newItems: List<SequenceItem>) {
         val ids = newItems.mapTo(HashSet()) { it.id }
         items = newItems
+        pendingCycle = null
         history.removeAll { it !in ids }
         if (newItems.isEmpty()) {
             order = mutableListOf(); cursor = -1; return

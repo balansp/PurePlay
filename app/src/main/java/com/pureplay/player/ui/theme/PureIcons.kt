@@ -116,6 +116,8 @@ object PureIcons {
     val CheckboxPartial = icon("CheckboxPartial",
         strokes = listOf("M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", "M8.5 12h7"), strokeWidth = 1.5f)
     val ChevronRight = icon("ChevronRight", listOf("M9.5 6.5l5.5 5.5-5.5 5.5"))
+    /** List with a small note: opens the Active Playlist. */
+    val ListMusic = icon("ListMusic", listOf("M3.5 6h12", "M3.5 11h12", "M3.5 16h7", "M17.5 17.5V8.5l3.5-1", circle(15.5f, 17.5f, 2f)))
     val ChevronDown = icon("ChevronDown", listOf("M6.5 9.5l5.5 5.5 5.5-5.5"))
     val Add = icon("Add", listOf("M12 5v14", "M5 12h14"))
     val Phone = icon("Phone", listOf("M8 2.5h8A1.5 1.5 0 0 1 17.5 4v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5z", "M11 18.5h2"))

@@ -417,4 +417,110 @@ class PlaybackControllerTest {
         assertEquals(ShuffleMode.SHUFFLE_OFF, p.session.shuffle)
         assertEquals("load:Chinna Chinna Aasai@0:play", t.calls.last())
     }
+
+    // ---- Playback history / next track ----
+
+    private val PlaybackController.currentId get() = state.value.playback.currentTrack?.id
+    private fun FakeTransport.complete() = events_.tryEmit(TransportEvent.Completed)
+
+    @Test
+    fun `only confirmed completions count as played, never skips, failures or interruptions`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = controller()
+        c.restore()
+        c.playNow(tracks.take(4))
+        t.complete()                                    // track 0 finished
+        assertEquals(setOf(tracks[0].id), c.state.value.completedIds)
+        assertEquals(tracks[1].id, c.currentId)
+        c.next()                                        // track 1 skipped
+        t.events_.tryEmit(TransportEvent.Error("Receiver connection lost")) // track 2 failed
+        c.switchTransport(FakeTransport())              // receiver disconnected: track 2 interrupted
+        t.complete()                                    // late event from the old transport is ignored
+        assertEquals(setOf(tracks[0].id), c.state.value.completedIds)
+        assertEquals(tracks[2].id, c.currentId)
+    }
+
+    @Test
+    fun `repeat all starts a new cycle with fresh history and repeat one never double counts`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = controller()
+        c.restore()
+        c.playNow(tracks.take(3))
+        c.cycleRepeat() // ALL
+        t.complete(); t.complete()
+        assertEquals(2, c.state.value.completedIds.size)
+        assertEquals(tracks[0].id, c.state.value.nextTrackId) // wrap target
+        t.complete()                                           // cycle ends → new cycle
+        assertEquals(emptySet<String>(), c.state.value.completedIds)
+        assertEquals(tracks[0].id, c.currentId)
+        c.cycleRepeat() // ONE
+        assertEquals(tracks[0].id, c.state.value.nextTrackId)
+        t.complete(); t.complete()
+        assertEquals(setOf(tracks[0].id), c.state.value.completedIds)
+        assertEquals(tracks[0].id, c.currentId)
+        c.cycleRepeat() // OFF
+        c.playTrack(tracks[2].id)
+        assertNull(c.state.value.nextTrackId) // nothing after the last track
+    }
+
+    @Test
+    fun `history is pruned on removal, persisted, restored and reset when the playlist is replaced`() = runTest(UnconfinedTestDispatcher()) {
+        val p = FakePersistence()
+        val (c, t) = controller(p)
+        c.restore()
+        c.playNow(tracks)
+        t.complete(); t.complete()
+        c.removeTrack(tracks[0].id)
+        assertEquals(setOf(tracks[1].id), c.state.value.completedIds)
+        assertEquals(listOf(tracks[1].id), p.completed)
+        c.persistNow()
+
+        val (restored, t2) = controller(p)
+        restored.restore()
+        assertEquals(setOf(tracks[1].id), restored.state.value.completedIds)
+        assertTrue(t2.calls.isEmpty())
+        restored.playNow(tracks.take(2))
+        assertEquals(emptySet<String>(), restored.state.value.completedIds)
+        assertEquals(emptyList<String>(), p.completed)
+    }
+
+    @Test
+    fun `next track id matches the actual next track in all shuffle modes and after manual navigation`() = runTest(UnconfinedTestDispatcher()) {
+        for (mode in ShuffleMode.entries) {
+            val (c, t) = controller()
+            c.restore()
+            c.playNow(tracks, mode)
+            c.cycleRepeat() // ALL: includes a cycle boundary
+            repeat(tracks.size + 3) {
+                val expected = c.state.value.nextTrackId
+                t.complete()
+                assertEquals("$mode", expected, c.currentId)
+            }
+            c.playTrack(tracks[4].id)
+            var expected = c.state.value.nextTrackId
+            t.complete()
+            assertEquals("$mode after select", expected, c.currentId)
+            c.nextFolder()
+            expected = c.state.value.nextTrackId
+            t.complete()
+            assertEquals("$mode after folder jump", expected, c.currentId)
+            val beforeToggle = c.state.value.nextTrackId
+            c.cycleRepeat() // ONE
+            assertEquals(c.currentId, c.state.value.nextTrackId)
+            assertTrue(beforeToggle != null)
+        }
+    }
+
+    @Test
+    fun `restored history is not replayed in shuffle and played count never exceeds the playlist`() = runTest(UnconfinedTestDispatcher()) {
+        val played = tracks.take(4).map { it.id }
+        val p = FakePersistence(tracks, SavedSession(ShuffleMode.SHUFFLE_ALL_SONGS, RepeatMode.OFF, tracks[6].id, 0), completed = played + "gone")
+        val (c, t) = controller(p)
+        c.restore()
+        assertEquals(played.toSet(), c.state.value.completedIds) // unknown ids dropped
+        c.togglePlayPause()
+        val heard = mutableListOf(c.currentId!!)
+        while (c.state.value.nextTrackId != null) { t.complete(); heard += c.currentId!! }
+        t.complete()
+        assertTrue(heard.none { it in played })
+        assertEquals(tracks.size, c.state.value.completedIds.size)
+    }
 }

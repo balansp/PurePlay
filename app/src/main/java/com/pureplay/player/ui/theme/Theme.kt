@@ -18,6 +18,8 @@ object PureColors {
     val Divider = Color(0xFF333333)
     val NowPlaying = Color(0xFF303030)
     val Active = Color(0xFFFFFFFF)
+    val MiniPlayer = Color(0xFF181818)
+    val TextTertiary = Color(0xFFAAAAAA)
 }
 
 private val Scheme = darkColorScheme(

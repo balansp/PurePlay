@@ -14,7 +14,7 @@ physical device was available; no real receiver was contacted.
 | `assembleDebug` | ✅ `app-debug.apk` — 41.6 MB (debuggable, unminified) |
 | `assembleRelease` | ✅ `app-release-unsigned.apk` — 4.36 MB (R8 + resource shrinking), measured |
 | `lintDebug` | ✅ 0 errors; remaining warnings are newer-dependency notices, KTX suggestions, the intentionally exported Media3 service, and cleartext traffic (required for LAN UPnP) |
-| `testDebugUnitTest` | ✅ 226 tests, 0 failures |
+| `testDebugUnitTest` | ✅ 244 tests, 0 failures |
 | Release on device | ⚠️ Not run — R8 keep rules rely on library consumer rules (Hilt, Room, Media3) and must be smoke-tested |
 
 ## Phases
@@ -38,12 +38,13 @@ physical device was available; no real receiver was contacted.
 |---|---|
 | Monochrome theme, main player layout, controls, 64 dp play button | Tested (Robolectric UI) |
 | Artwork gestures (left/right; vertical swipes ignored), accessible alternatives | Tested (Robolectric UI) |
-| Opening the playlist view from the UI | Removed (swipe-up/pull-down gestures dropped); no replacement yet |
+| Opening the playlist from the UI | Playlist icon in the player header opens the Active Playlist screen (no gestures) |
 | Embedded artwork extraction (Coil + MediaMetadataRetriever) | Built, untested on device |
 | Previous/Next Folder buttons (all shuffle modes, Repeat One, availability, serialised) | Tested (engine, controller, Robolectric UI) |
 | Seek bar: tap/drag, release-only command, pending-seek hold, failure restore, request merging, unsupported feedback | Tested (Robolectric UI, controller, simulated DLNA); real AVR seek behaviour unverified |
 | Receiver artwork: `/artwork/<token>.jpg` (≤500 px JPEG) + DIDL `upnp:albumArtURI` (DLNA only) | Tested (HTTP, DIDL, guard, simulated renderer); display on AVR unverified |
-| Hierarchical playlist, current-track highlight + indicator, auto-scroll, tap, remove | Tested |
+| Active Playlist: hierarchy, played/current/next/upcoming, completed folders, summary, auto-scroll, tap, remove, mini-player | Tested (Robolectric); not verified on a device |
+| Playback history (confirmed completions, cycle reset, persistence) and engine-accurate next track | Tested |
 | Folder browser: navigation, counts, search, multi/recursive select, Add/Play now | Tested with in-memory tree; SAF provider untested on device |
 | File Explorer: clickable breadcrumbs, tri-state Select all, Play all (Shuffle Off), Shuffle & play (Shuffle All Songs) | Tested with in-memory tree (Robolectric); not verified on a device |
 | Persistable SAF grants, SD cards, last location | Built, untested on device |

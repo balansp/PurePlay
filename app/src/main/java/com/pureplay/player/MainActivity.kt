@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -38,6 +39,8 @@ import com.pureplay.player.ui.player.AudioInfoDialog
 import com.pureplay.player.ui.player.SoundModeDialog
 import com.pureplay.player.ui.player.PlayerScreen
 import com.pureplay.player.ui.player.PlayerViewModel
+import com.pureplay.player.ui.playlist.ActivePlaylistActions
+import com.pureplay.player.ui.playlist.ActivePlaylistScreen
 import com.pureplay.player.ui.theme.PurePlayTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
@@ -119,6 +122,7 @@ private fun PurePlayRoot(playerViewModel: PlayerViewModel) {
     var showDevices by rememberSaveable { mutableStateOf(false) }
     var showInfo by rememberSaveable { mutableStateOf(false) }
     var showSoundModes by rememberSaveable { mutableStateOf(false) }
+    var showPlaylist by rememberSaveable { mutableStateOf(false) }
 
     val state by playerViewModel.uiState.collectAsStateWithLifecycle()
     val volumeOverlay by playerViewModel.volumeOverlay.collectAsStateWithLifecycle()
@@ -154,10 +158,29 @@ private fun PurePlayRoot(playerViewModel: PlayerViewModel) {
         return
     }
 
+    if (showPlaylist) {
+        val playlist by playerViewModel.playlist.collectAsStateWithLifecycle()
+        BackHandler { showPlaylist = false }
+        // Reuses the player's existing actions: no extra receiver commands on open/close.
+        ActivePlaylistScreen(
+            state = playlist,
+            actions = ActivePlaylistActions(
+                onBack = { showPlaylist = false },
+                onTrackClick = playerViewModel.actions.onTrackClick,
+                onRemoveTrack = playerViewModel.actions.onRemoveTrack,
+                onPlayPause = playerViewModel.actions.onPlayPause,
+                onNext = playerViewModel.actions.onNext,
+            ),
+            volumeOverlay = volumeOverlay,
+        )
+        return
+    }
+
     PlayerScreen(
         state = state,
         actions = playerViewModel.actions.copy(
             onFolders = { showBrowser = true },
+            onPlaylist = { showPlaylist = true },
             onDevices = { showDevices = true },
             onAudioInfo = { showInfo = true },
             onSoundMode = { showSoundModes = true },

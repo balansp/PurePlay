@@ -1,12 +1,5 @@
 package com.pureplay.player.ui.player
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.LaunchedEffect
@@ -83,7 +76,6 @@ import com.pureplay.player.domain.model.ShuffleMode
 import com.pureplay.player.domain.soundmode.SoundModeStatus
 import com.pureplay.player.ui.components.AudioLabels
 import com.pureplay.player.ui.components.EmbeddedArtwork
-import com.pureplay.player.ui.playlist.PlaylistView
 import com.pureplay.player.ui.theme.PureColors
 import com.pureplay.player.ui.theme.PureIcons
 import kotlin.math.abs
@@ -91,7 +83,7 @@ import kotlin.math.abs
 object PlayerTags {
     const val ARTWORK_REGION = "artwork_region"
     const val ARTWORK = "artwork"
-    const val PLAYLIST = "playlist"
+    const val PLAYLIST_BUTTON = "open_playlist"
     const val PLAY_PAUSE = "play_pause"
     const val SHUFFLE = "shuffle"
     const val REPEAT = "repeat"
@@ -107,15 +99,11 @@ object PlayerTags {
     const val SOUND_MODE = "sound_mode"
 }
 
-/**
- * Main player. Only the artwork region can show the playlist (when [playlistVisible]); header,
- * track info, seek bar and controls stay where they are. Artwork is the default.
- */
+/** Main player. The playlist is a separate screen opened from the header's playlist icon. */
 @Composable
 fun PlayerScreen(
     state: PlayerUiState,
     actions: PlayerActions,
-    playlistVisible: Boolean = false,
     modifier: Modifier = Modifier,
     artworkContent: (@Composable (Modifier) -> Unit)? = null,
     volumeOverlay: VolumeOverlayState = VolumeOverlayState(),
@@ -136,44 +124,17 @@ fun PlayerScreen(
             contentAlignment = Alignment.TopCenter,
         ) {
             val side = minOf(maxWidth, maxHeight)
-            // The playlist uses the whole region (header to title); the artwork is a square anchored under the header.
-            Box(Modifier.fillMaxSize().testTag(PlayerTags.ARTWORK_REGION)) {
-                AnimatedContent(
-                    targetState = playlistVisible,
-                    transitionSpec = {
-                        if (targetState) (slideInVertically(tween(220)) { it / 3 } + fadeIn(tween(220))) togetherWith fadeOut(tween(150))
-                        else (slideInVertically(tween(220)) { -it / 3 } + fadeIn(tween(220))) togetherWith fadeOut(tween(150))
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.TopCenter,
-                    label = "artworkOrPlaylist",
-                ) { showPlaylist ->
-                    if (showPlaylist) {
-                        PlaylistView(
-                            rows = state.rows,
-                            currentTrackId = state.track?.id,
-                            isPlaying = state.isPlaying,
-                            onTrackClick = actions.onTrackClick,
-                            onRemoveTrack = actions.onRemoveTrack,
-                            modifier = Modifier.fillMaxSize().testTag(PlayerTags.PLAYLIST),
-                        )
-                    } else {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                            Box(Modifier.size(side)) {
-                                ArtworkArea(state, actions, artworkContent)
-                            }
-                        }
-                    }
+            // The artwork is a square anchored under the header.
+            Box(Modifier.fillMaxSize().testTag(PlayerTags.ARTWORK_REGION), contentAlignment = Alignment.TopCenter) {
+                Box(Modifier.size(side)) {
+                    ArtworkArea(state, actions, artworkContent)
                 }
             }
-            // Drawn above artwork/playlist without affecting layout; aligned to the visible region's right edge.
+            // Drawn above the artwork without affecting layout; aligned to the artwork's right edge.
             Box(
                 Modifier
                     .align(Alignment.TopCenter)
-                    .size(
-                        width = if (playlistVisible) maxWidth else side,
-                        height = if (playlistVisible) maxHeight else side,
-                    ),
+                    .size(side),
                 contentAlignment = Alignment.CenterEnd,
             ) {
                 VolumeOverlay(volumeOverlay, Modifier.padding(end = 8.dp))
@@ -191,6 +152,9 @@ private fun Header(state: PlayerUiState, actions: PlayerActions) {
     Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = actions.onFolders, modifier = Modifier.testTag(PlayerTags.FOLDERS)) {
             Icon(PureIcons.FolderStack, contentDescription = "Browse folders", tint = PureColors.Active, modifier = Modifier.size(26.dp))
+        }
+        IconButton(onClick = actions.onPlaylist, modifier = Modifier.size(48.dp).testTag(PlayerTags.PLAYLIST_BUTTON)) {
+            Icon(PureIcons.ListMusic, contentDescription = "Open playlist", tint = PureColors.Active, modifier = Modifier.size(24.dp))
         }
         Spacer(Modifier.weight(1f))
         val label = when (state.connection) {

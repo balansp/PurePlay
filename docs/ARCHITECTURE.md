@@ -10,7 +10,7 @@ com.pureplay.player
 ├── MainActivity / PurePlayApp        Entry points; volume-key routing; Coil image loader
 ├── ui/
 │   ├── player/      PlayerScreen (stateless), PlayerViewModel, AudioInfoDialog, previews
-│   ├── playlist/    PlaylistView (hierarchical LazyColumn; currently has no UI entry point)
+│   ├── playlist/    PlaylistView: Active Playlist screen (status rows, mini-player)
 │   ├── folders/     FolderBrowserScreen + FolderBrowserViewModel
 │   ├── devices/     DeviceSelectorDialog + DevicesViewModel
 │   ├── components/  AudioLabels (formatting), EmbeddedArtwork (Coil fetcher), SampleLibrary
@@ -57,6 +57,16 @@ commands call the same controller methods.
   leaves the new one idle (paused) — never auto-plays.
 * **Visible playlist vs. internal order:** the queue (`ControllerState.queue`) is always in
   hierarchical natural order. `ShuffleEngine` keeps a separate playback order, cursor and history.
+* **Playback history:** `ControllerState.completedIds` holds tracks whose end was confirmed by the
+  transport (`TransportEvent.Completed`) — never skips, failures or interrupted tracks. It is a set
+  (repeats count once), pruned on removal, cleared when the playlist is replaced or a new Repeat All
+  cycle starts (`ShuffleEngine.cycle`), and persisted in DataStore so a restart keeps the cycle; on
+  restore, played tracks are kept out of the upcoming shuffled order.
+* **Next track:** `ControllerState.nextTrackId = ShuffleEngine.peekNext(repeat)`, refreshed after
+  every controller operation. Peeking never reorders; at the end of a shuffled Repeat All cycle the
+  next cycle is generated once at peek time and then used by `next()`, so "Next" is always what
+  actually plays. The Active Playlist combines these with the queue-derived rows
+  (`PlaylistRows.withStatus`, one pass) only when they change — never on position ticks.
 
 ## Remote signal path
 

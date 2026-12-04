@@ -17,6 +17,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.pureplay.player.ui.player.ArtworkPlaceholder
 import com.pureplay.player.ui.player.PlayerActions
 import com.pureplay.player.ui.player.PlayerScreen
+import com.pureplay.player.ui.player.previewPlaylistState
+import com.pureplay.player.ui.playlist.ActivePlaylistActions
+import com.pureplay.player.ui.playlist.ActivePlaylistScreen
+import com.pureplay.player.ui.playlist.PlaylistTags
 import com.pureplay.player.ui.player.PlayerTags
 import com.pureplay.player.ui.player.PreviewPlayerState
 import com.pureplay.player.ui.player.VolumeOverlayMath
@@ -43,10 +47,10 @@ class VolumeOverlayTest {
         rule.mainClock.autoAdvance = false
         rule.setContent {
             PurePlayTheme {
-                PlayerScreen(
+                if (playlist) ActivePlaylistScreen(previewPlaylistState(), ActivePlaylistActions(), volumeOverlay = overlay)
+                else PlayerScreen(
                     state = PreviewPlayerState,
                     actions = PlayerActions(onNext = { log += "next" }),
-                    playlistVisible = playlist,
                     artworkContent = { m -> ArtworkPlaceholder(m) },
                     volumeOverlay = overlay,
                 )
@@ -120,7 +124,8 @@ class VolumeOverlayTest {
         playlist = true
         launch()
         press()
-        val region = rule.onNodeWithTag(PlayerTags.ARTWORK_REGION).fetchSemanticsNode().boundsInRoot
+        // Over the Active Playlist screen: right edge of the list region, vertically centred.
+        val region = rule.onNodeWithTag(PlaylistTags.LIST).fetchSemanticsNode().boundsInRoot
         val box = rule.onNodeWithTag(VolumeOverlayTags.OVERLAY).fetchSemanticsNode().boundsInRoot
         val density = rule.density.density
         assertEquals(8f, (region.right - box.right) / density, 0.5f)

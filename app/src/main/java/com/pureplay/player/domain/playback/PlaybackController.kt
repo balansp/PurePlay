@@ -27,6 +27,9 @@ interface PlaybackPersistence {
     suspend fun loadSession(): SavedSession
     suspend fun saveModes(shuffle: ShuffleMode, repeat: RepeatMode)
     suspend fun savePosition(trackId: String?, positionMs: Long)
+    /** Track ids that completed in the active playback cycle. */
+    suspend fun loadCompleted(): List<String>
+    suspend fun saveCompleted(ids: List<String>)
 }
 
 data class SavedSession(
@@ -44,6 +47,10 @@ data class ControllerState(
     val delivery: DeliveryInfo? = null,
     val canPreviousFolder: Boolean = false,
     val canNextFolder: Boolean = false,
+    /** Tracks that played to the end in the current cycle (never skipped/failed ones). */
+    val completedIds: Set<String> = emptySet(),
+    /** What automatic advance will play next (current track under Repeat ONE); null when playback ends. */
+    val nextTrackId: String? = null,
 )
 
 /**
@@ -73,6 +80,7 @@ class PlaybackController(
     private var loaded = false
     private var lastSavedPositionAt = 0L
     private var restored = false
+    private var cycle = 0
     private var pendingSeekAt = 0L
     /** Latest requested seek; queued older requests are dropped (one command per user gesture burst). */
     @Volatile private var latestSeekRequest: Long? = null
@@ -88,13 +96,17 @@ class PlaybackController(
         restored = true
         val queue = persistence.loadQueue()
         val session = persistence.loadSession()
-        engine.reset(queue.toItems(), session.shuffle, session.currentTrackId ?: queue.firstOrNull()?.id)
+        val ids = queue.mapTo(HashSet()) { it.id }
+        val completed = persistence.loadCompleted().filterTo(LinkedHashSet()) { it in ids }
+        engine.reset(queue.toItems(), session.shuffle, session.currentTrackId ?: queue.firstOrNull()?.id, played = completed)
+        cycle = engine.cycle
         val current = queue.firstOrNull { it.id == engine.currentId }
         val position = if (current?.id == session.currentTrackId) session.positionMs else 0
         _state.value = ControllerState(
             queue = queue,
             shuffle = session.shuffle,
             repeat = session.repeat,
+            completedIds = completed,
             playback = PlaybackState(
                 status = if (current == null) PlaybackStatus.IDLE else PlaybackStatus.PAUSED,
                 currentTrack = current,
@@ -125,6 +137,8 @@ class PlaybackController(
         }
         engine.reset(queue.toItems(), mode, startId = if (mode == ShuffleMode.SHUFFLE_OFF) queue.first().id else null)
         _state.update { it.copy(queue = queue) }
+        // A replaced playlist starts a fresh history.
+        setCompleted(emptySet())
         loadCurrent(playWhenReady = true, startPositionMs = 0)
     }
 
@@ -159,6 +173,7 @@ class PlaybackController(
         val wasCurrent = s.playback.currentTrack?.id == trackId
         engine.onQueueChanged(queue.toItems())
         _state.update { it.copy(queue = queue) }
+        if (trackId in s.completedIds) setCompleted(s.completedIds - trackId)
         if (wasCurrent) {
             val wasPlaying = s.playback.isPlaying
             if (engine.currentId == null) stopInternal()
@@ -201,6 +216,7 @@ class PlaybackController(
             return@op
         }
         val id = engine.previous(_state.value.repeat)
+        syncCycle()
         if (id == null) {
             if (loaded && transport.canSeek) guarded { transport.seekTo(0) }
             return@op
@@ -314,6 +330,7 @@ class PlaybackController(
 
     private suspend fun advance(automatic: Boolean) {
         val id = engine.next(_state.value.repeat, automatic)
+        syncCycle()
         if (id == null) {
             if (automatic) stopInternal(resetToStart = true)
             return
@@ -414,7 +431,13 @@ class PlaybackController(
                     persistNow()
                 }
             }
-            TransportEvent.Completed -> op { advance(automatic = true) }
+            TransportEvent.Completed -> op {
+                // Confirmed end of the current track: the only way a track becomes "played".
+                _state.value.playback.currentTrack?.id?.let { id ->
+                    if (id !in _state.value.completedIds) setCompleted(_state.value.completedIds + id)
+                }
+                advance(automatic = true)
+            }
             is TransportEvent.Error -> {
                 loaded = false
                 fail(event.message)
@@ -426,11 +449,24 @@ class PlaybackController(
     private suspend fun <T> op(block: suspend () -> T): T = mutex.withLock {
         try { block() } finally {
             val nav = engine.folderNavigation()
-            _state.update { it.copy(canPreviousFolder = nav.canPrevious, canNextFolder = nav.canNext) }
+            val next = engine.peekNext(_state.value.repeat)
+            _state.update { it.copy(canPreviousFolder = nav.canPrevious, canNextFolder = nav.canNext, nextTrackId = next) }
         }
     }
 
     private fun List<Track>.toItems() = map { SequenceItem(it.id, it.folderKey) }
+
+    private suspend fun setCompleted(ids: Set<String>) {
+        _state.update { it.copy(completedIds = ids) }
+        persistence.saveCompleted(ids.toList())
+    }
+
+    /** A new Repeat ALL cycle clears the completion indicators. */
+    private suspend fun syncCycle() {
+        if (engine.cycle == cycle) return
+        cycle = engine.cycle
+        setCompleted(emptySet())
+    }
 
     companion object {
         const val RESTART_THRESHOLD_MS = 3_000L

@@ -28,13 +28,13 @@ rows use at most 6 dp corners.
 
 Top to bottom, edge-to-edge with system-inset padding (`safeDrawingPadding`):
 
-1. **Header (52 dp)** — stacked-folder icon (left, opens folder browser); receiver name in
+1. **Header (52 dp)** — stacked-folder icon (left, opens folder browser) and, next to it, a
+   list-music icon (24 dp, 48 dp touch target, white, transparent) that opens the Active Playlist; receiver name in
    secondary text and cast icon (right, opens device selector). Cast icon is white when connected,
    grey otherwise. "Connecting…" / "Not connected" replace the name transiently.
 2. **Artwork region** (fills remaining height) — square artwork anchored under the header,
    `ContentScale.Fit` (original aspect ratio preserved), embedded art via Coil, monochrome note
-   placeholder otherwise. Artwork is always shown by default. The playlist view (when shown)
-   replaces *only this region* and uses its full height; there is currently no control that opens it.
+   placeholder otherwise. Artwork is always shown; the playlist is a separate screen.
 3. **Track info** — title (22 sp semibold), "Album · Artist" (16 sp secondary), quality line
    (14 sp secondary, e.g. `FLAC · 16-bit / 44.1 kHz`, `DSD64 · 2.8224 MHz`). Only values read from
    the file are shown. Tapping the quality line opens the audio-information dialog.
@@ -79,17 +79,35 @@ pull-down (hide playlist) gestures were removed.
 *Previous track*; each playlist track exposes *Remove from playlist*. The seek bar supports
 `SetProgress`.
 
-## Playlist
+## Active Playlist (full screen)
 
-* Hierarchical, natural order, never sorted by title.
-* Folder header rows: `#242424` bar, small folder icon, name; nested levels indent 14 dp.
-* The common prefix shared by all tracks (e.g. `Music/A.R. Rahman`) is hidden, so headers start at
-  album level as in the reference design.
-* Track rows: small note icon + title (tag title, or filename without leading track number).
-* Current track: `#303030` background, semibold, waveform indicator at the right (white while
-  playing, grey when paused).
-* Not reachable from the UI at present (no gesture or button); kept for a future entry point.
-* Opens scrolled to the current track. Tap plays; long-press ▸ *Remove from playlist*.
+![Player and shuffled playlist](screenshots/active_playlist_shuffled.png)
+
+* Opened from the main player's playlist icon (no gesture). Back arrow / system back / tapping the
+  mini-player's track info return to the player without interrupting playback. Opening or closing
+  it sends no receiver command.
+* Header: back arrow, "Playlist"; summary below, e.g. `9 songs · 6 played · 3 remaining`
+  (remaining includes the current track until it completes).
+* Hierarchical, natural order, never sorted by title or by shuffle order. Folder header rows:
+  `#242424` bar, small folder icon, name, nested levels indent 14 dp; the common prefix shared by all
+  tracks (e.g. `Music/A.R. Rahman`) is hidden. No artwork thumbnails.
+* Song status:
+  * **Played** (confirmed completion in this cycle) — `#777777` text and note icon, small grey check
+    at the right; never struck through.
+  * **Current** — `#303030` background, white medium-weight title; waveform at the right while
+    playing, pause indicator when paused.
+  * **Next** — the engine's actual next track (honours shuffle, repeat, manual/folder navigation);
+    small "Next" label. Omitted when nothing follows; under Repeat One the current track is the
+    target, so no separate label is shown.
+  * **Upcoming** — white, no indicator. Rows above the current one are not assumed to be played.
+* Completed folder: small grey check beside the name when every track below it (including
+  subfolders) completed in the current cycle.
+* Opens scrolled to the current song. Tap plays immediately and stays on the screen; long-press ▸
+  one-item menu *Remove from playlist* (removes the queue entry only, never the file).
+* Mini-player fixed at the bottom: `#181818`, 1 dp `#333333` top divider, title (white), album
+  (`#AAAAAA`), play/pause and next buttons; no artwork, slider or other navigation. The list scrolls
+  independently above it. The receiver volume overlay also appears here (right edge of the list,
+  vertically centred, 8 dp inset).
 
 ## Shuffle and repeat icons
 
@@ -151,7 +169,7 @@ receiver is connected (`ui/player/VolumeOverlay.kt`).
 | Content (top → bottom) | Absolute volume (`43.5`, white 11 sp medium; `--` when unknown) · 8 dp vertical track `#555555` filled white from the bottom · 14 dp white speaker icon |
 | Value source | Receiver-confirmed volume only (`ReceiverSafetyGuard.volumeFlow` → `ReceiverState.volume`) |
 | Progress | `volume / min(75, receiver MVMAX)`, clamped to 0–1 |
-| Position | Right edge of the visible artwork square (or of the playlist region when the playlist is shown), vertically centred, 8 dp inset; drawn in a `Box` overlay so nothing reflows |
+| Position | Right edge of the visible artwork square (or of the list region on the Active Playlist screen), vertically centred, 8 dp inset; drawn in a `Box` overlay so nothing reflows |
 | Timing | Fade in/out 150 ms; hidden 2 s after the last key press; every press restarts the timer; hidden immediately on disconnect |
 | Interaction | None — no pointer input, touches reach the artwork/playlist beneath; exposed to TalkBack as a polite live region "Receiver volume 43.5" |
 

@@ -45,7 +45,10 @@ class FakeTransport(override val kind: TransportKind = TransportKind.LOCAL, over
 class FakePersistence(
     var queue: List<Track> = emptyList(),
     var session: SavedSession = SavedSession(),
+    var completed: List<String> = emptyList(),
 ) : PlaybackPersistence {
+    override suspend fun loadCompleted() = completed
+    override suspend fun saveCompleted(ids: List<String>) { completed = ids }
     override suspend fun loadQueue() = queue
     override suspend fun saveQueue(queue: List<Track>) { this.queue = queue }
     override suspend fun loadSession() = session

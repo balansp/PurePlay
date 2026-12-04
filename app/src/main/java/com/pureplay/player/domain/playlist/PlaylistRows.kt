@@ -16,7 +16,69 @@ sealed interface PlaylistRow {
     }
 }
 
+/** Playback state of one song row in the Active Playlist. */
+enum class SongStatus { PLAYED, PLAYING, PAUSED, NEXT, UPCOMING }
+
+/** Immutable Active Playlist row: hierarchy from [PlaylistRow], status from the playback engine. */
+sealed interface PlaylistEntry {
+    val key: String
+
+    data class Folder(override val key: String, val name: String, val depth: Int, val completed: Boolean) : PlaylistEntry
+    data class Song(override val key: String, val trackId: String, val title: String, val depth: Int, val status: SongStatus) : PlaylistEntry
+}
+
+data class PlaylistSummary(val songs: Int, val played: Int) {
+    /** Includes the current track until it completes. */
+    val remaining: Int get() = songs - played
+}
+
 object PlaylistRows {
+
+    /**
+     * Applies playback status to [rows] (visible hierarchical order, independent of shuffle).
+     * Played = confirmed completions only; Next = the engine's actual next track (never the current
+     * one, so Repeat ONE shows no conflicting label). A folder is completed when every track below it
+     * (including subfolders) completed. Single pass, O(rows × depth).
+     */
+    fun withStatus(
+        rows: List<PlaylistRow>,
+        completed: Set<String>,
+        currentId: String?,
+        nextId: String?,
+        isPlaying: Boolean,
+    ): List<PlaylistEntry> {
+        val out = arrayOfNulls<PlaylistEntry>(rows.size)
+        // Open folder headers: (index in rows, depth, all tracks done so far).
+        val open = ArrayList<IntArray>()
+        fun close(downTo: Int) {
+            while (open.isNotEmpty() && open.last()[1] >= downTo) {
+                val (i, _, done) = open.removeAt(open.lastIndex)
+                val h = rows[i] as PlaylistRow.FolderHeader
+                out[i] = PlaylistEntry.Folder(h.key, h.name, h.depth, done == 1)
+            }
+        }
+        rows.forEachIndexed { i, row ->
+            when (row) {
+                is PlaylistRow.FolderHeader -> { close(row.depth); open += intArrayOf(i, row.depth, 1) }
+                is PlaylistRow.TrackRow -> {
+                    val id = row.track.id
+                    if (id !in completed) for (f in open) f[2] = 0
+                    val status = when {
+                        id == currentId -> if (isPlaying) SongStatus.PLAYING else SongStatus.PAUSED
+                        id == nextId -> SongStatus.NEXT
+                        id in completed -> SongStatus.PLAYED
+                        else -> SongStatus.UPCOMING
+                    }
+                    out[i] = PlaylistEntry.Song(row.key, id, row.track.title, row.depth, status)
+                }
+            }
+        }
+        close(Int.MIN_VALUE)
+        return out.map { it!! }
+    }
+
+    fun summary(queueIds: Collection<String>, completed: Set<String>) =
+        PlaylistSummary(queueIds.size, queueIds.count { it in completed })
 
     /**
      * Builds header + track rows in queue order. The common folder prefix shared by every

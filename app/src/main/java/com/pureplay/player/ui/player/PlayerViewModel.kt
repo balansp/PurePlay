@@ -10,6 +10,9 @@ import com.pureplay.player.domain.soundmode.SoundMode
 import com.pureplay.player.domain.playback.ControllerState
 import com.pureplay.player.domain.playback.PlaybackController
 import com.pureplay.player.domain.playlist.PlaylistRows
+import com.pureplay.player.domain.playlist.PlaylistSummary
+import com.pureplay.player.domain.model.Track
+import com.pureplay.player.ui.playlist.ActivePlaylistUiState
 import com.pureplay.player.service.ReceiverManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,12 +31,17 @@ class PlayerViewModel @Inject constructor(
     val receivers: ReceiverManager,
 ) : ViewModel() {
 
-    // Rows are rebuilt only when the queue changes, not on every position tick.
-    private val rows = controller.state.map { it.queue }.distinctUntilChanged().map { PlaylistRows.build(it) }
+    val uiState: StateFlow<PlayerUiState> = combine(controller.state, receivers.state) { c, r -> toUi(c, r) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PlayerUiState())
 
-    val uiState: StateFlow<PlayerUiState> = combine(controller.state, receivers.state, rows) { c, r, rows ->
-        toUi(c, r, rows)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PlayerUiState())
+    // Hierarchy rows are rebuilt only when the queue changes; statuses only when history, current,
+    // next or play state change — never on position ticks.
+    private val rows = controller.state.map { it.queue }.distinctUntilChanged().map { PlaylistRows.build(it) }
+    private val playlistStatus = controller.state.map { playlistKey(it) }.distinctUntilChanged()
+
+    /** Active Playlist screen state (derived from the controller's StateFlow; opening it sends nothing). */
+    val playlist: StateFlow<ActivePlaylistUiState> = combine(rows, playlistStatus) { r, k -> toPlaylist(r, k) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ActivePlaylistUiState())
 
     val controllerState: StateFlow<ControllerState> get() = controller.state
     val messages get() = controller.messages
@@ -83,8 +91,24 @@ class PlayerViewModel @Inject constructor(
 
     private fun launch(block: suspend () -> Unit) { viewModelScope.launch { block() } }
 
+    /** Everything the playlist rows depend on except the queue itself (no position ticks). */
+    data class PlaylistKey(val completed: Set<String>, val current: Track?, val nextId: String?, val isPlaying: Boolean, val queueSize: Int)
+
     companion object {
-        fun toUi(c: ControllerState, r: ReceiverState, rows: List<com.pureplay.player.domain.playlist.PlaylistRow>): PlayerUiState {
+        fun playlistKey(c: ControllerState) =
+            PlaylistKey(c.completedIds, c.playback.currentTrack, c.nextTrackId, c.playback.isPlaying, c.queue.size)
+
+        fun toPlaylist(rows: List<com.pureplay.player.domain.playlist.PlaylistRow>, k: PlaylistKey) = ActivePlaylistUiState(
+            entries = PlaylistRows.withStatus(rows, k.completed, k.current?.id, k.nextId, k.isPlaying),
+            summary = PlaylistSummary(k.queueSize, k.completed.size),
+            currentTrackId = k.current?.id,
+            title = k.current?.title,
+            album = k.current?.album,
+            isPlaying = k.isPlaying,
+        )
+
+        fun toPlaylist(c: ControllerState) = toPlaylist(PlaylistRows.build(c.queue), playlistKey(c))
+        fun toUi(c: ControllerState, r: ReceiverState): PlayerUiState {
             val pb = c.playback
             val outputName = when (r.connection) {
                 ConnectionState.CONNECTED, ConnectionState.CONNECTING -> r.device?.displayName ?: "Receiver"
@@ -101,7 +125,6 @@ class PlayerViewModel @Inject constructor(
                 repeat = c.repeat,
                 outputName = outputName,
                 connection = r.connection,
-                rows = rows,
                 errorMessage = pb.errorMessage.takeIf { pb.status == PlaybackStatus.ERROR },
                 canPreviousFolder = c.canPreviousFolder,
                 canNextFolder = c.canNextFolder,

@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.pureplay.player.domain.model.ReceiverDevice
 import com.pureplay.player.domain.model.RepeatMode
@@ -30,6 +31,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val CURRENT_TRACK = stringPreferencesKey("current_track")
         val POSITION = longPreferencesKey("position_ms")
         val LAST_BROWSE = stringPreferencesKey("last_browse")
+        val COMPLETED = stringSetPreferencesKey("completed_tracks")
         val RECEIVER_HOST = stringPreferencesKey("receiver_host")
         val RECEIVER_NAME = stringPreferencesKey("receiver_name")
         val RECEIVER_MODEL = stringPreferencesKey("receiver_model")
@@ -56,6 +58,12 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
             if (trackId == null) it.remove(Keys.CURRENT_TRACK) else it[Keys.CURRENT_TRACK] = trackId
             it[Keys.POSITION] = positionMs
         }
+    }
+
+    /** Track ids completed in the active playback cycle (cleared on replace / new Repeat ALL cycle). */
+    suspend fun completedTracks(): List<String> = context.dataStore.data.first()[Keys.COMPLETED]?.toList().orEmpty()
+    suspend fun saveCompletedTracks(ids: List<String>) {
+        context.dataStore.edit { if (ids.isEmpty()) it.remove(Keys.COMPLETED) else it[Keys.COMPLETED] = ids.toSet() }
     }
 
     /** Last browsed location: "<treeUri>|<documentId>|<path segments joined by \u001F>". */

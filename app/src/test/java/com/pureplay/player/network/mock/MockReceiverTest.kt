@@ -565,4 +565,23 @@ class MockReceiverTest {
         assertEquals(sha(File(tr.uri)), mock.lastDownloadSha256)
         assertTrue(volumeWrites.isEmpty())
     }
+
+    @Test
+    fun `playlist interactions only issue playback commands and never touch volume`() = runBlocking {
+        val (t, _) = connect()
+        val queue = listOf(track("01 Pachai Nirame.flac"), track("02 Snehithane.flac"), track("03 Yaro Yarodi.flac"))
+        val c = com.pureplay.player.domain.playback.PlaybackController(scope, com.pureplay.player.testutil.FakePersistence(), com.pureplay.player.domain.shuffle.ShuffleEngine(), t)
+        c.restore()
+        c.playNow(queue)                 // replace playlist
+        c.playTrack(queue[2].id)         // tap a song
+        c.next()                         // mini-player next
+        c.togglePlayPause()              // mini-player pause
+        c.removeTrack(queue[1].id)       // long-press remove
+        c.togglePlayPause()
+        delay(200)
+        assertTrue(mock.denonCommands.none { it.startsWith("MV") && it != "MV?" })
+        assertEquals(30.0, mock.volume, 0.0)
+        assertTrue(queue.all { File(it.uri).exists() }) // removal never deletes the file
+        assertEquals(2, c.state.value.queue.size)
+    }
 }

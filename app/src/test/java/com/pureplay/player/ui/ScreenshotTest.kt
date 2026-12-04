@@ -36,7 +36,15 @@ class ScreenshotTest {
 
     @Test
     fun volumeOverlaySideBySide() = capture("volume_overlay.png") {
-        PlayerAndPlaylistSideBySide(PreviewPlayerState, VolumeOverlayState(token = 1, active = true, volume = 43.5, ceiling = 75.0))
+        PlayerAndPlaylistSideBySide(PreviewPlayerState, volumeOverlay = VolumeOverlayState(token = 1, active = true, volume = 43.5, ceiling = 75.0))
+    }
+
+    @Test
+    fun shuffledActivePlaylist() = capture("active_playlist_shuffled.png") {
+        PlayerAndPlaylistSideBySide(
+            PreviewPlayerState.copy(track = com.pureplay.player.ui.components.SampleLibrary.tracks.first { it.title == "Snehithane" }),
+            playlist = com.pureplay.player.ui.player.PreviewShuffledPlaylistState,
+        )
     }
 
     @Test

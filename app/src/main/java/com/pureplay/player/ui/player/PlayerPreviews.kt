@@ -15,6 +15,11 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.pureplay.player.domain.model.ConnectionState
 import com.pureplay.player.domain.playlist.PlaylistRows
+import com.pureplay.player.domain.playlist.PlaylistSummary
+import com.pureplay.player.domain.model.ShuffleMode
+import com.pureplay.player.ui.playlist.ActivePlaylistActions
+import com.pureplay.player.ui.playlist.ActivePlaylistScreen
+import com.pureplay.player.ui.playlist.ActivePlaylistUiState
 import com.pureplay.player.ui.components.SampleLibrary
 import com.pureplay.player.ui.theme.PureColors
 import com.pureplay.player.ui.theme.PurePlayTheme
@@ -26,7 +31,6 @@ val PreviewPlayerState = PlayerUiState(
     durationMs = 360_000,
     outputName = "Denon AVR-X1800H",
     connection = ConnectionState.CONNECTED,
-    rows = PlaylistRows.build(SampleLibrary.tracks),
     canPreviousFolder = true,
     canNextFolder = false,
     soundMode = SoundModeStatus(raw = "STEREO"),
@@ -51,26 +55,70 @@ fun PlayerAndSoundModeSideBySide(state: PlayerUiState = PreviewPlayerState) {
 @Composable
 private fun PlayerAndSoundModePreview() = PlayerAndSoundModeSideBySide()
 
+private fun sample(title: String) = SampleLibrary.tracks.first { it.title == title }.id
+
+/**
+ * Active Playlist sample built through the same code path as the app. Shuffle off: Roja and Bombay
+ * completed, Pachai Nirame playing, Snehithane next, Yaro Yarodi upcoming.
+ */
+fun previewPlaylistState(
+    completed: List<String> = listOf("Chinna Chinna Aasai", "Kadhal Rojave", "Pudhu Vellai Mazhai", "Kannalane", "Uyire Uyire", "Andha Arabic Kadaloram"),
+    current: String = "Pachai Nirame",
+    next: String? = "Snehithane",
+    isPlaying: Boolean = true,
+): ActivePlaylistUiState {
+    val done = completed.map(::sample).toSet()
+    val track = SampleLibrary.tracks.first { it.title == current }
+    return ActivePlaylistUiState(
+        entries = PlaylistRows.withStatus(PlaylistRows.build(SampleLibrary.tracks), done, track.id, next?.let(::sample), isPlaying),
+        summary = PlaylistSummary(SampleLibrary.tracks.size, done.size),
+        currentTrackId = track.id,
+        title = track.title,
+        album = track.album,
+        isPlaying = isPlaying,
+    )
+}
+
+/**
+ * Shuffle All Songs example: completion is non-sequential and "Next" points to the engine's actual
+ * next track (Kadhal Rojave), not the row below the current one.
+ */
+val PreviewShuffledPlaylistState: ActivePlaylistUiState = previewPlaylistState(
+    completed = listOf("Uyire Uyire", "Yaro Yarodi", "Chinna Chinna Aasai", "Andha Arabic Kadaloram"),
+    current = "Snehithane",
+    next = "Kadhal Rojave",
+)
+
 @Composable
-fun PlayerAndPlaylistSideBySide(state: PlayerUiState = PreviewPlayerState, volumeOverlay: VolumeOverlayState = VolumeOverlayState()) {
+fun PlayerAndPlaylistSideBySide(
+    state: PlayerUiState = PreviewPlayerState,
+    playlist: ActivePlaylistUiState = previewPlaylistState(),
+    volumeOverlay: VolumeOverlayState = VolumeOverlayState(),
+) {
     PurePlayTheme {
         Row(Modifier.background(PureColors.Divider), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             Box(Modifier.width(390.dp)) {
-                PlayerScreen(state, PlayerActions(), playlistVisible = false,
-                    artworkContent = { m -> ArtworkPlaceholder(m) }, volumeOverlay = volumeOverlay)
+                PlayerScreen(state, PlayerActions(), artworkContent = { m -> ArtworkPlaceholder(m) }, volumeOverlay = volumeOverlay)
             }
             Box(Modifier.width(390.dp)) {
-                PlayerScreen(state, PlayerActions(), playlistVisible = true, volumeOverlay = volumeOverlay)
+                ActivePlaylistScreen(playlist, ActivePlaylistActions(), volumeOverlay = volumeOverlay)
             }
         }
     }
 }
 
+@Preview(name = "Player + Active Playlist (shuffled)", widthDp = 782, heightDp = 844, showBackground = true, backgroundColor = 0xFF101010)
+@Composable
+private fun PlayerAndShuffledPlaylistPreview() = PlayerAndPlaylistSideBySide(
+    state = PreviewPlayerState.copy(track = SampleLibrary.tracks.first { it.title == "Snehithane" }, shuffle = ShuffleMode.SHUFFLE_ALL_SONGS),
+    playlist = PreviewShuffledPlaylistState,
+)
+
 @Preview(name = "Volume overlay", widthDp = 120, heightDp = 200, showBackground = true, backgroundColor = 0xFF101010)
 @Composable
 private fun VolumeOverlayPreview() = PurePlayTheme { VolumeOverlayContent(volume = 43.5, ceiling = 75.0) }
 
-@Preview(name = "Player + playlist", widthDp = 782, heightDp = 844, showBackground = true, backgroundColor = 0xFF101010)
+@Preview(name = "Player + Active Playlist", widthDp = 782, heightDp = 844, showBackground = true, backgroundColor = 0xFF101010)
 @Composable
 private fun PlayerAndPlaylistPreview() = PlayerAndPlaylistSideBySide()
 

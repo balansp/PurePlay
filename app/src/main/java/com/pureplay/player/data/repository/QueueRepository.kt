@@ -27,4 +27,6 @@ class RoomPlaybackPersistence @Inject constructor(
     override suspend fun loadSession(): SavedSession = settings.session()
     override suspend fun saveModes(shuffle: ShuffleMode, repeat: RepeatMode) = settings.saveModes(shuffle, repeat)
     override suspend fun savePosition(trackId: String?, positionMs: Long) = settings.savePosition(trackId, positionMs)
+    override suspend fun loadCompleted(): List<String> = settings.completedTracks()
+    override suspend fun saveCompleted(ids: List<String>) = settings.saveCompletedTracks(ids)
 }

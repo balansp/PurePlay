@@ -4,7 +4,6 @@ import com.pureplay.player.domain.model.ConnectionState
 import com.pureplay.player.domain.model.RepeatMode
 import com.pureplay.player.domain.model.ShuffleMode
 import com.pureplay.player.domain.model.Track
-import com.pureplay.player.domain.playlist.PlaylistRow
 import com.pureplay.player.domain.soundmode.SoundModeStatus
 
 /** Immutable state rendered by [PlayerScreen]. */
@@ -19,7 +18,6 @@ data class PlayerUiState(
     val repeat: RepeatMode = RepeatMode.OFF,
     val outputName: String = "This phone",
     val connection: ConnectionState = ConnectionState.DISCONNECTED,
-    val rows: List<PlaylistRow> = emptyList(),
     val errorMessage: String? = null,
     val canPreviousFolder: Boolean = false,
     val canNextFolder: Boolean = false,
@@ -30,6 +28,7 @@ data class PlayerUiState(
 /** All user intents from the main player. */
 data class PlayerActions(
     val onFolders: () -> Unit = {},
+    val onPlaylist: () -> Unit = {},
     val onDevices: () -> Unit = {},
     val onPlayPause: () -> Unit = {},
     val onNext: () -> Unit = {},

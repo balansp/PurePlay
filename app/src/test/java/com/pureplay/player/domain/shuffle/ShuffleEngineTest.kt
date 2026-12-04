@@ -312,4 +312,40 @@ class ShuffleEngineTest {
         e.jumpFolder(+1)
         assertEquals("B2", e.previous(RepeatMode.OFF))
     }
+
+    @Test
+    fun `peekNext is exactly what automatic advance plays, across repeat all cycles, in every mode`() {
+        for (mode in ShuffleMode.entries) {
+            val e = engine(7)
+            e.reset(items, mode)
+            repeat(items.size * 3) {
+                val before = e.orderSnapshot
+                val peeked = e.peekNext(RepeatMode.ALL)
+                assertEquals("peek must not reorder ($mode)", before, e.orderSnapshot)
+                assertEquals("peek twice is stable ($mode)", peeked, e.peekNext(RepeatMode.ALL))
+                assertEquals("$mode", peeked, e.next(RepeatMode.ALL, automatic = true))
+            }
+            assertEquals(3, e.cycle)
+        }
+    }
+
+    @Test
+    fun `peekNext under repeat one is the current track and under repeat off ends`() {
+        val e = engine()
+        e.reset(items, ShuffleMode.SHUFFLE_OFF, startId = "C3")
+        assertEquals("C3", e.peekNext(RepeatMode.ONE))
+        assertNull(e.peekNext(RepeatMode.OFF))
+        assertEquals("A1", e.peekNext(RepeatMode.ALL))
+        assertEquals(0, e.cycle)
+    }
+
+    @Test
+    fun `restored played tracks stay out of the upcoming shuffled order`() {
+        val played = listOf("A1", "B2", "C3")
+        val e = engine()
+        e.reset(items, ShuffleMode.SHUFFLE_ALL_SONGS, startId = "B1", played = played)
+        assertEquals("B1", e.currentId)
+        assertTrue(e.upcoming.none { it in played })
+        assertEquals(ids.size - played.size - 1, e.upcoming.size)
+    }
 }

@@ -52,6 +52,7 @@ import com.pureplay.player.ui.player.PlayerAndPlaylistSideBySide
 import com.pureplay.player.ui.player.PlayerScreen
 import com.pureplay.player.ui.player.PlayerTags
 import com.pureplay.player.ui.player.SoundModeSelector
+import com.pureplay.player.ui.playlist.PlaylistTags
 import com.pureplay.player.domain.soundmode.SoundMode
 import com.pureplay.player.domain.soundmode.SoundModeStatus
 import com.pureplay.player.ui.player.PlayerUiState
@@ -76,7 +77,7 @@ class PlayerScreenTest {
     private val log = mutableListOf<String>()
 
     /** Stateful harness mirroring what the ViewModel does for the controls under test. */
-    private fun launch(initial: PlayerUiState = PreviewPlayerState.copy(isPlaying = false), playlistVisible: Boolean = false) {
+    private fun launch(initial: PlayerUiState = PreviewPlayerState.copy(isPlaying = false)) {
         rule.setContent {
             var state by remember { mutableStateOf(initial) }
             PurePlayTheme {
@@ -90,6 +91,7 @@ class PlayerScreenTest {
                         onRepeat = { state = state.copy(repeat = state.repeat.next()) },
                         onTrackClick = { log += "track:$it" },
                         onFolders = { log += "folders" },
+                        onPlaylist = { log += "playlist" },
                         onDevices = { log += "devices" },
                         onAudioInfo = { log += "info" },
                         onSeek = { log += "seek" },
@@ -97,7 +99,6 @@ class PlayerScreenTest {
                         onNextFolder = { log += "nextFolder" },
                         onSoundMode = { log += "soundMode" },
                     ),
-                    playlistVisible = playlistVisible,
                     artworkContent = { m -> ArtworkPlaceholder(m) },
                 )
             }
@@ -113,7 +114,7 @@ class PlayerScreenTest {
         rule.onNodeWithText("Denon AVR-X1800H").assertIsDisplayed()
         rule.onNodeWithText("1:30").assertIsDisplayed()
         rule.onNodeWithText("6:00").assertIsDisplayed()
-        rule.onNodeWithTag(PlayerTags.PLAYLIST).assertDoesNotExist()
+        rule.onNodeWithTag(PlaylistTags.LIST).assertDoesNotExist()
     }
 
     @Test
@@ -131,7 +132,7 @@ class PlayerScreenTest {
         rule.onNodeWithTag(PlayerTags.ARTWORK).performTouchInput { swipeUp() }
         rule.onNodeWithTag(PlayerTags.ARTWORK).performTouchInput { swipeDown() }
         rule.waitForIdle()
-        rule.onNodeWithTag(PlayerTags.PLAYLIST).assertDoesNotExist()
+        rule.onNodeWithTag(PlaylistTags.LIST).assertDoesNotExist()
         rule.onNodeWithTag(PlayerTags.ARTWORK).assertIsDisplayed()
         assertTrue(log.isEmpty())
     }
@@ -147,16 +148,17 @@ class PlayerScreenTest {
     }
 
     @Test
-    fun playlistViewRendersHierarchyAndTappingTrackStartsIt() {
-        launch(playlistVisible = true)
-        rule.onNodeWithTag(PlayerTags.PLAYLIST).assertIsDisplayed()
-        // Stationary elements remain (title shows in both the info area and the playlist row).
-        assertEquals(2, rule.onAllNodesWithText("Pachai Nirame").fetchSemanticsNodes().size)
-        rule.onNodeWithTag(PlayerTags.PLAY_PAUSE).assertIsDisplayed()
-        rule.onNodeWithText("2000 - Alaipayuthey").assertExists()
-        rule.onNodeWithContentDescription("Current track").assertExists()
-        rule.onNodeWithText("Kannalane").performClick()
-        assertTrue(log.single().startsWith("track:") && log.single().contains("Kannalane"))
+    fun playlistIconSitsNextToTheFolderIconAndOpensThePlaylist() {
+        launch()
+        val folders = rule.onNodeWithTag(PlayerTags.FOLDERS).getUnclippedBoundsInRoot()
+        val icon = rule.onNodeWithTag(PlayerTags.PLAYLIST_BUTTON).assertIsDisplayed()
+            .assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp).getUnclippedBoundsInRoot()
+        assertTrue("adjacent: $folders / $icon", (icon.left - folders.right).value in 0f..8.5f)
+        assertEquals((folders.top + folders.bottom).value / 2, (icon.top + icon.bottom).value / 2, 0.5f)
+        rule.onNodeWithContentDescription("Open playlist").performClick()
+        assertEquals(listOf("playlist"), log)
+        // The artwork stays the default; the playlist is never shown in place of it.
+        rule.onNodeWithTag(PlayerTags.ARTWORK).assertIsDisplayed()
     }
 
     @Test
@@ -305,8 +307,8 @@ class PlayerScreenTest {
         val sm = SoundModeStatus(raw = "STEREO")
         val connected = ReceiverState(connection = ConnectionState.CONNECTED, soundMode = sm)
         val remote = ControllerState(playback = PlaybackState(transport = TransportKind.DLNA))
-        assertEquals(sm, PlayerViewModel.toUi(remote, connected, emptyList()).soundMode)
-        assertEquals(null, PlayerViewModel.toUi(ControllerState(), connected, emptyList()).soundMode)
-        assertEquals(null, PlayerViewModel.toUi(remote, connected.copy(connection = ConnectionState.DISCONNECTED), emptyList()).soundMode)
+        assertEquals(sm, PlayerViewModel.toUi(remote, connected).soundMode)
+        assertEquals(null, PlayerViewModel.toUi(ControllerState(), connected).soundMode)
+        assertEquals(null, PlayerViewModel.toUi(remote, connected.copy(connection = ConnectionState.DISCONNECTED)).soundMode)
     }
 }
