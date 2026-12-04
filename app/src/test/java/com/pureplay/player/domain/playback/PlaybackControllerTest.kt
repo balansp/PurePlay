@@ -308,4 +308,99 @@ class PlaybackControllerTest {
         assertEquals("Pachai Nirame", c.state.value.playback.currentTrack?.title)
         assertEquals(listOf("load:Kannalane@0:play", "load:Pachai Nirame@0:play"), t.calls)
     }
+
+    // ---- Seeking ----
+
+    private fun TestScope.seekController(transport: FakeTransport = FakeTransport(), clock: () -> Long = { 0L }): Pair<PlaybackController, FakeTransport> =
+        PlaybackController(backgroundScope, FakePersistence(tracks), ShuffleEngine(Random(3)), transport, clock) to transport
+
+    @Test
+    fun `seek while playing and paused sends one validated command and keeps play state`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = seekController()
+        c.restore(); c.togglePlayPause()
+        c.seekTo(200_000)
+        assertEquals("seek:200000", t.calls.last())
+        assertEquals(PlaybackStatus.PLAYING, c.state.value.playback.status)
+        c.pause()
+        c.seekTo(10_000) // backward while paused
+        assertEquals("seek:10000", t.calls.last())
+        assertEquals(PlaybackStatus.PAUSED, c.state.value.playback.status)
+        c.seekTo(9_999_999) // clamped to the track duration
+        assertEquals("seek:360000", t.calls.last())
+        assertTrue(t.calls.none { it == "play" })
+    }
+
+    @Test
+    fun `stale position reports cannot pull a pending seek back`() = runTest(UnconfinedTestDispatcher()) {
+        var now = 0L
+        val (c, t) = seekController(FakeTransport().apply { echoSeek = false }) { now }
+        c.restore(); c.togglePlayPause()
+        t.events_.emit(TransportEvent.Position(60_000, 360_000)); runCurrent()
+        c.seekTo(300_000)
+        assertEquals(300_000L, c.state.value.playback.pendingSeekMs)
+        t.events_.emit(TransportEvent.Position(61_000, 360_000)); runCurrent() // pre-seek poll result
+        assertEquals(300_000L, c.state.value.playback.positionMs)
+        now = 900
+        t.events_.emit(TransportEvent.Position(301_000, 360_000)); runCurrent() // receiver confirmed
+        assertEquals(301_000L, c.state.value.playback.positionMs)
+        assertNull(c.state.value.playback.pendingSeekMs)
+    }
+
+    @Test
+    fun `receiver that ignores a seek is believed after the settle timeout`() = runTest(UnconfinedTestDispatcher()) {
+        var now = 0L
+        val (c, t) = seekController(FakeTransport().apply { echoSeek = false }) { now }
+        c.restore(); c.togglePlayPause()
+        c.seekTo(300_000)
+        now = PlaybackController.SEEK_SETTLE_TIMEOUT_MS + 1
+        t.events_.emit(TransportEvent.Position(62_000, 360_000)); runCurrent()
+        assertEquals(62_000L, c.state.value.playback.positionMs)
+        assertNull(c.state.value.playback.pendingSeekMs)
+    }
+
+    @Test
+    fun `failed seek restores the confirmed position without stopping playback`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = seekController(FakeTransport().apply { failSeek = true })
+        c.restore(); c.togglePlayPause()
+        t.events_.emit(TransportEvent.Position(60_000, 360_000)); runCurrent()
+        c.messages.test {
+            c.seekTo(200_000)
+            assertTrue(awaitItem().startsWith("Seek failed"))
+        }
+        assertEquals(60_000L, c.state.value.playback.positionMs)
+        assertEquals(PlaybackStatus.PLAYING, c.state.value.playback.status)
+        assertNull(c.state.value.playback.errorMessage)
+    }
+
+    @Test
+    fun `rapid seeks are serialised and only the newest queued request is sent`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = seekController()
+        c.restore(); c.togglePlayPause()
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        t.seekGate = gate
+        launch { c.seekTo(10_000) }                                       // in flight, holds the lock
+        listOf(20_000L, 30_000L, 40_000L).forEach { ms -> launch { c.seekTo(ms) } } // queued behind it
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("seek:10000", "seek:40000"), t.calls.filter { it.startsWith("seek:") })
+        assertEquals(40_000L, c.state.value.playback.positionMs)
+    }
+
+    @Test
+    fun `unsupported transport and unknown duration never send a seek`() = runTest(UnconfinedTestDispatcher()) {
+        val heos = FakeTransport(TransportKind.HEOS, canSeek = false)
+        val (c, _) = seekController(heos)
+        c.restore(); c.togglePlayPause()
+        c.messages.test {
+            c.seekTo(-1)
+            assertEquals("Seeking is not available with HEOS Play URL", awaitItem())
+        }
+        assertTrue(heos.calls.none { it.startsWith("seek") })
+
+        val local = FakeTransport()
+        val noDuration = PlaybackController(backgroundScope, FakePersistence(listOf(tracks[0].copy(durationMs = null))), ShuffleEngine(Random(3)), local)
+        noDuration.restore(); noDuration.togglePlayPause()
+        noDuration.seekTo(5_000)
+        assertTrue(local.calls.none { it.startsWith("seek") })
+    }
 }

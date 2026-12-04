@@ -23,10 +23,16 @@ class ReceiverDiscovery(
     private val heosPort: Int = HeosCommands.PORT,
 ) {
     suspend fun discover(unicastHost: String? = null): List<ReceiverDevice> {
-        val responses = ssdp.search(unicastHost = unicastHost)
+        var responses = ssdp.search(unicastHost = unicastHost)
+        if (responses.isEmpty() && unicastHost != null) {
+            // Many renderers only answer multicast M-SEARCH. Without this, a by-IP connection
+            // (manual entry or auto-reconnect) lost the DLNA AVTransport endpoint and fell back to
+            // HEOS Play URL, which has no seek command.
+            responses = ssdp.search().filter { (hostOf(it.location) ?: it.sourceHost) == unicastHost }
+        }
         val devices = devicesFrom(responses)
         if (devices.isEmpty() && unicastHost != null) {
-            // Manual IP without SSDP reply: fall back to a HEOS-only identification.
+            // Still no SSDP reply: fall back to a HEOS-only identification (no seek available).
             heosOnly(unicastHost)?.let { return listOf(it) }
         }
         return devices

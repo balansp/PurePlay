@@ -334,4 +334,48 @@ class MockReceiverTest {
         } finally { c.close() }
         assertTrue(mock.heosCommands.none { it.contains("reboot") })
     }
+
+    @Test
+    fun `dlna seeks forward and backward with REL_TIME for FLAC WAV and ALAC while playing and paused`() = runBlocking {
+        val (t, events) = connect()
+        listOf("01 Pachai Nirame.flac" to AudioFormat.FLAC, "02 Snehithane.wav" to AudioFormat.WAV, "03 Yaro Yarodi.m4a" to AudioFormat.ALAC).forEach { (name, fmt) ->
+            val tr = track(name, fmt)
+            t.load(tr, 0, playWhenReady = true)
+            assertEquals(sha(File(tr.uri)), mock.lastDownloadSha256)       // original bytes, no transcoding
+            t.seekTo(7_000); assertEquals(7_000L, mock.positionMs)         // forward while playing
+            assertEquals("PLAYING", mock.transportState)
+            t.pause()
+            t.seekTo(2_000); assertEquals(2_000L, mock.positionMs)         // backward while paused
+            assertEquals("PAUSED_PLAYBACK", mock.transportState)           // play state preserved
+            t.play()
+        }
+        assertEquals(6, mock.dlnaActions.count { it == "Seek" })
+        // Receiver-confirmed position comes back through polling.
+        mock.positionMs = 3_000
+        eventually { events.any { it is TransportEvent.Position && it.positionMs == 3_000L } }
+        // Seeking never produced a volume command.
+        assertTrue(mock.denonCommands.none { it != "MV?" })
+        assertTrue(mock.heosCommands.none { it.contains("volume") })
+    }
+
+    @Test
+    fun `seek after disconnection fails cleanly without commands`() = runBlocking {
+        val (t, _) = connect()
+        t.load(track(), 0, true)
+        mock.dropConnections()
+        guard.endSession()
+        val before = mock.dlnaActions.size
+        try { t.seekTo(5_000); fail("expected failure") } catch (e: IOException) { assertTrue(e.message!!.contains("safety guard")) }
+        assertEquals(before, mock.dlnaActions.size)
+    }
+
+    @Test
+    fun `seek flooding is rate limited by the guard`() = runBlocking {
+        guard = ReceiverSafetyGuard(SafetyPolicy(maxCommandsPerSecond = 5))
+        val (t, _) = connect()
+        t.load(track(), 0, true)
+        val outcomes = (1..10).map { i -> runCatching { t.seekTo(i * 500L) }.isSuccess }
+        assertTrue(outcomes.count { !it } > 0)
+        assertTrue(mock.dlnaActions.count { it == "Seek" } < 10)
+    }
 }

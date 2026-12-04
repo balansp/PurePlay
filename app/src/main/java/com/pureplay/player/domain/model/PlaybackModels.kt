@@ -51,6 +51,8 @@ data class PlaybackState(
     val transport: TransportKind = TransportKind.LOCAL,
     val canSeek: Boolean = true,
     val errorMessage: String? = null,
+    /** Seek target awaiting transport/receiver confirmation; positions far from it are ignored meanwhile. */
+    val pendingSeekMs: Long? = null,
 ) {
     val isPlaying: Boolean get() = status == PlaybackStatus.PLAYING || status == PlaybackStatus.BUFFERING
 }

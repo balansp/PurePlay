@@ -29,9 +29,9 @@ object SsdpParser {
  * SSDP M-SEARCH (UPnP Device Architecture 1.1 §1.3). Read-only discovery; nothing is controlled.
  * On Android the caller must hold a Wi-Fi MulticastLock while this runs.
  */
-class SsdpDiscovery(private val timeoutMs: Int = 3_000) {
+open class SsdpDiscovery(private val timeoutMs: Int = 3_000) {
 
-    suspend fun search(
+    open suspend fun search(
         targets: List<String> = DEFAULT_TARGETS,
         unicastHost: String? = null,
     ): List<SsdpResponse> = withContext(Dispatchers.IO) {

@@ -50,7 +50,13 @@ ms), `event/player_playback_error` (shown to the user). Others are ignored.
 
 ### HEOS limitations that shaped the design
 
-* **No seek command** exists in the CLI. With the HEOS transport, seeking is disabled in the UI.
+* **No seek command** exists in the CLI (re-verified against v1.17: no seek or position-setting
+  command). With the HEOS transport, seeking is unavailable and the UI says so when touched.
+  PurePlay never approximates seeking via byte offsets; HTTP Range support on the media server
+  lets a renderer seek, but only a renderer-level command (DLNA `Seek REL_TIME`) triggers it.
+* **By-IP connections** (manual IP, auto-reconnect) first try unicast M-SEARCH, then multicast
+  M-SEARCH filtered to that IP, before falling back to HEOS-only identification — so the DLNA
+  AVTransport (and seek) is kept for renderers that ignore unicast searches.
 * **Volume is 0–100 integer, step 1–10.** No documented mapping to the Denon dB scale and no
   0.5 dB resolution → PurePlay never *raises* volume through HEOS.
 * `play_stream` starts playback immediately, so PurePlay defers it until the user presses play.

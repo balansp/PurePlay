@@ -57,6 +57,7 @@ class PlaybackController(
     private val persistence: PlaybackPersistence,
     private val engine: ShuffleEngine = ShuffleEngine(),
     initialTransport: PlaybackTransport,
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val mutex = Mutex()
     private val _state = MutableStateFlow(ControllerState())
@@ -72,6 +73,9 @@ class PlaybackController(
     private var loaded = false
     private var lastSavedPositionAt = 0L
     private var restored = false
+    private var pendingSeekAt = 0L
+    /** Latest requested seek; queued older requests are dropped (one command per user gesture burst). */
+    @Volatile private var latestSeekRequest: Long? = null
 
     val activeTransport: PlaybackTransport get() = transport
 
@@ -209,16 +213,45 @@ class PlaybackController(
         loadCurrent(playWhenReady = true, startPositionMs = 0)
     }
 
-    suspend fun seekTo(positionMs: Long) = op {
-        val pb = _state.value.playback
-        if (pb.currentTrack == null) return@op
-        if (!transport.canSeek) { _messages.tryEmit("Seeking is not supported by ${transport.kind.label}"); return@op }
-        val target = positionMs.coerceIn(0, maxOf(pb.durationMs, 0))
-        if (!loaded) {
-            _state.update { it.copy(playback = it.playback.copy(positionMs = target)) }
-            return@op
+    /**
+     * Seeks the current track. Called once per completed tap/drag. Requests are serialised; if
+     * several queue up, only the newest is sent. The target is validated against the known
+     * duration. While the transport/receiver catches up, stale position reports cannot pull the
+     * position back; a failed seek restores the last confirmed position and keeps playing.
+     * Never touches volume.
+     */
+    suspend fun seekTo(positionMs: Long) {
+        latestSeekRequest = positionMs
+        op {
+            if (latestSeekRequest != positionMs) return@op
+            latestSeekRequest = null
+            val pb = _state.value.playback
+            val track = pb.currentTrack ?: return@op
+            if (!transport.canSeek) {
+                _messages.tryEmit("Seeking is not available with ${transport.kind.label}")
+                return@op
+            }
+            val duration = pb.durationMs.takeIf { it > 0 } ?: track.durationMs ?: 0
+            if (duration <= 0) {
+                _messages.tryEmit("Track length unknown; seeking unavailable")
+                return@op
+            }
+            val target = positionMs.coerceIn(0, duration)
+            if (!loaded) {
+                _state.update { it.copy(playback = it.playback.copy(positionMs = target)) }
+                return@op
+            }
+            val confirmed = pb.positionMs
+            pendingSeekAt = now()
+            _state.update { it.copy(playback = it.playback.copy(positionMs = target, pendingSeekMs = target)) }
+            try {
+                transport.seekTo(target)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _state.update { it.copy(playback = it.playback.copy(positionMs = confirmed, pendingSeekMs = null)) }
+                _messages.tryEmit("Seek failed: ${e.message ?: "receiver did not respond"}")
+            }
         }
-        guarded { transport.seekTo(target) }
     }
 
     suspend fun cycleShuffle(): ShuffleMode = op {
@@ -258,6 +291,7 @@ class PlaybackController(
                     transport = newTransport.kind,
                     canSeek = newTransport.canSeek,
                     errorMessage = null,
+                    pendingSeekMs = null,
                 ),
             )
         }
@@ -287,6 +321,7 @@ class PlaybackController(
             val current = s.queue.firstOrNull { it.id == engine.currentId } ?: s.playback.currentTrack
             s.copy(playback = s.playback.copy(
                 status = PlaybackStatus.STOPPED,
+                pendingSeekMs = null,
                 currentTrack = if (s.queue.isEmpty()) null else current,
                 positionMs = if (resetToStart) 0 else s.playback.positionMs,
             ))
@@ -298,7 +333,7 @@ class PlaybackController(
         loaded = false
         _state.update { s ->
             val current = s.queue.firstOrNull { it.id == engine.currentId }
-            s.copy(playback = s.playback.copy(currentTrack = current, positionMs = positionMs, durationMs = current?.durationMs ?: 0, status = PlaybackStatus.PAUSED))
+            s.copy(playback = s.playback.copy(currentTrack = current, positionMs = positionMs, durationMs = current?.durationMs ?: 0, status = PlaybackStatus.PAUSED, pendingSeekMs = null))
         }
     }
 
@@ -311,6 +346,7 @@ class PlaybackController(
                 durationMs = track.durationMs ?: 0,
                 status = if (playWhenReady) PlaybackStatus.BUFFERING else PlaybackStatus.PAUSED,
                 errorMessage = null,
+                pendingSeekMs = null,
             ))
         }
         try {
@@ -336,7 +372,7 @@ class PlaybackController(
     }
 
     private fun fail(message: String) {
-        _state.update { it.copy(playback = it.playback.copy(status = PlaybackStatus.ERROR, errorMessage = message)) }
+        _state.update { it.copy(playback = it.playback.copy(status = PlaybackStatus.ERROR, errorMessage = message, pendingSeekMs = null)) }
         _messages.tryEmit(message)
     }
 
@@ -351,6 +387,13 @@ class PlaybackController(
         when (event) {
             is TransportEvent.Status -> _state.update { it.copy(playback = it.playback.copy(status = event.status)) }
             is TransportEvent.Position -> {
+                val pending = _state.value.playback.pendingSeekMs
+                if (pending != null) {
+                    val settled = kotlin.math.abs(event.positionMs - pending) <= SEEK_TOLERANCE_MS
+                    // A report from before the seek took effect: ignore it (until the settle timeout).
+                    if (!settled && now() - pendingSeekAt < SEEK_SETTLE_TIMEOUT_MS) return
+                    _state.update { it.copy(playback = it.playback.copy(pendingSeekMs = null)) }
+                }
                 _state.update { s ->
                     s.copy(playback = s.playback.copy(
                         positionMs = event.positionMs,
@@ -383,6 +426,8 @@ class PlaybackController(
 
     companion object {
         const val RESTART_THRESHOLD_MS = 3_000L
+        const val SEEK_TOLERANCE_MS = 2_500L
+        const val SEEK_SETTLE_TIMEOUT_MS = 4_000L
         private const val POSITION_SAVE_INTERVAL_MS = 5_000L
     }
 }

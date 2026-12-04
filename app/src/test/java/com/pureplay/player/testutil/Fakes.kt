@@ -18,6 +18,11 @@ class FakeTransport(override val kind: TransportKind = TransportKind.LOCAL, over
     val events_ = MutableSharedFlow<TransportEvent>(extraBufferCapacity = 64)
     override val events = events_
     var rejectFormats: Set<String> = emptySet()
+    var failSeek = false
+    /** When set, seekTo suspends until completed (simulates a slow receiver). */
+    var seekGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    /** When false the transport does not echo the seek target (like a receiver reporting later). */
+    var echoSeek = true
 
     override suspend fun load(track: Track, startPositionMs: Long, playWhenReady: Boolean): DeliveryInfo {
         if (track.format.name in rejectFormats) throw UnsupportedFormatException("${track.format.label} not supported")
@@ -28,7 +33,12 @@ class FakeTransport(override val kind: TransportKind = TransportKind.LOCAL, over
     override suspend fun play() { calls += "play"; events_.tryEmit(TransportEvent.Status(PlaybackStatus.PLAYING)) }
     override suspend fun pause() { calls += "pause"; events_.tryEmit(TransportEvent.Status(PlaybackStatus.PAUSED)) }
     override suspend fun stop() { calls += "stop" }
-    override suspend fun seekTo(positionMs: Long) { calls += "seek:$positionMs"; events_.tryEmit(TransportEvent.Position(positionMs, null)) }
+    override suspend fun seekTo(positionMs: Long) {
+        seekGate?.await()
+        if (failSeek) throw java.io.IOException("timeout")
+        calls += "seek:$positionMs"
+        if (echoSeek) events_.tryEmit(TransportEvent.Position(positionMs, null))
+    }
     override suspend fun release() { calls += "release" }
 }
 

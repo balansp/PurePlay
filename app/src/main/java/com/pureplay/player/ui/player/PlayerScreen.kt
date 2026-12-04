@@ -8,6 +8,14 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -92,6 +100,7 @@ object PlayerTags {
     const val FOLDERS = "folders"
     const val DEVICES = "devices"
     const val SEEK_BAR = "seek_bar"
+    const val ELAPSED = "elapsed"
     const val QUALITY = "quality"
 }
 
@@ -326,52 +335,94 @@ private fun FolderNavButton(icon: ImageVector, description: String, enabled: Boo
 @Composable
 private fun SeekBar(state: PlayerUiState, onSeek: (Long) -> Unit) {
     val duration = state.durationMs.coerceAtLeast(0)
+    val seekable = state.canSeek && duration > 0 && state.track != null
+    // While the finger is down: local preview only, no commands are sent.
     var dragFraction by remember { mutableStateOf<Float?>(null) }
-    var widthPx by remember { mutableFloatStateOf(1f) }
-    val fraction = dragFraction ?: if (duration > 0) (state.positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
-    val enabled = state.canSeek && duration > 0 && state.track != null
+    // After release: hold the chosen position until the player/receiver reports it (or briefly times out).
+    var heldFraction by remember { mutableStateOf<Float?>(null) }
+    val liveFraction = if (duration > 0) (state.positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    LaunchedEffect(heldFraction) {
+        if (heldFraction != null) { delay(SEEK_HOLD_MS); heldFraction = null }
+    }
+    LaunchedEffect(state.positionMs, heldFraction) {
+        val h = heldFraction ?: return@LaunchedEffect
+        if (abs(h * duration - state.positionMs) <= SEEK_MATCH_MS) heldFraction = null
+    }
+    val fraction = dragFraction ?: heldFraction ?: liveFraction
     val seek by rememberUpdatedState(onSeek)
+    val durationNow by rememberUpdatedState(duration)
+    val seekableNow by rememberUpdatedState(seekable)
+    val hasTrack = state.track != null
     Column(Modifier.fillMaxWidth()) {
         Canvas(
             Modifier
                 .fillMaxWidth()
-                .height(24.dp)
+                // 48 dp touch target, but only 24 dp of layout space (centred), so nothing moves.
+                .layout { measurable, constraints ->
+                    val touch = 48.dp.roundToPx()
+                    val placeable = measurable.measure(constraints.copy(minHeight = touch, maxHeight = touch))
+                    val visible = 24.dp.roundToPx()
+                    layout(placeable.width, visible) { placeable.place(0, (visible - touch) / 2) }
+                }
                 .testTag(PlayerTags.SEEK_BAR)
                 .semantics {
                     contentDescription = "Seek"
-                    stateDescription = "${AudioLabels.time(state.positionMs)} of ${AudioLabels.time(duration)}"
+                    stateDescription = "${AudioLabels.time((fraction * duration).toLong())} of ${AudioLabels.time(duration)}"
                     progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
-                    if (enabled) setProgress { v -> seek((v.coerceIn(0f, 1f) * duration).toLong()); true }
+                    if (seekable) setProgress { v -> heldFraction = v.coerceIn(0f, 1f); seek((v.coerceIn(0f, 1f) * duration).toLong()); true }
+                    else disabled()
                 }
-                .pointerInput(enabled, duration) {
-                    if (!enabled) return@pointerInput
-                    widthPx = size.width.toFloat()
-                    detectTapGestures { o -> seek(((o.x / size.width).coerceIn(0f, 1f) * duration).toLong()) }
-                }
-                .pointerInput(enabled, duration) {
-                    if (!enabled) return@pointerInput
-                    detectHorizontalDragGestures(
-                        onDragStart = { o -> dragFraction = (o.x / size.width).coerceIn(0f, 1f) },
-                        onDragEnd = { dragFraction?.let { seek((it * duration).toLong()) }; dragFraction = null },
-                        onDragCancel = { dragFraction = null },
-                        onHorizontalDrag = { change, _ -> change.consume(); dragFraction = (change.position.x / size.width).coerceIn(0f, 1f) },
-                    )
+                .pointerInput(hasTrack) {
+                    if (!hasTrack) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (!seekableNow) {
+                            // Clear feedback instead of silently ignoring the touch.
+                            if (waitForUpOrCancellation() != null) seek(-1)
+                            return@awaitEachGesture
+                        }
+                        fun frac(x: Float) = (x / size.width).coerceIn(0f, 1f)
+                        down.consume()
+                        var f = frac(down.position.x)
+                        dragFraction = f
+                        var released = false
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) { change.consume(); released = true; break }
+                            if (change.positionChange() != Offset.Zero) {
+                                f = frac(change.position.x)
+                                dragFraction = f
+                                change.consume()
+                            }
+                        }
+                        if (released) {
+                            heldFraction = f
+                            seek((f * durationNow).toLong())
+                        }
+                        dragFraction = null
+                    }
                 },
         ) {
             val h = 4.dp.toPx()
             val y = (size.height - h) / 2
             val r = CornerRadius(h / 2, h / 2)
             drawRoundRect(PureColors.Divider, Offset(0f, y), Size(size.width, h), r)
-            drawRoundRect(if (enabled || duration > 0) PureColors.Active else PureColors.Disabled, Offset(0f, y), Size(size.width * fraction, h), r)
+            drawRoundRect(PureColors.Active, Offset(0f, y), Size(size.width * fraction, h), r)
+            if (dragFraction != null) {
+                drawCircle(PureColors.Active, radius = 7.dp.toPx(), center = Offset(size.width * fraction, size.height / 2))
+            }
         }
         Row(Modifier.fillMaxWidth().padding(top = 2.dp)) {
-            val shownPos = dragFraction?.let { (it * duration).toLong() } ?: state.positionMs
-            Text(AudioLabels.time(shownPos), fontSize = 16.sp, color = PureColors.TextSecondary)
+            val shownPos = if (duration > 0 && (dragFraction != null || heldFraction != null)) (fraction * duration).toLong() else state.positionMs
+            Text(AudioLabels.time(shownPos), fontSize = 16.sp, color = PureColors.TextSecondary, modifier = Modifier.testTag(PlayerTags.ELAPSED))
             Spacer(Modifier.weight(1f))
             Text(if (duration > 0) AudioLabels.time(duration) else "--:--", fontSize = 16.sp, color = PureColors.TextSecondary)
         }
     }
 }
+
+private const val SEEK_HOLD_MS = 2_500L
+private const val SEEK_MATCH_MS = 1_500L
 
 @Composable
 private fun Controls(state: PlayerUiState, actions: PlayerActions) {

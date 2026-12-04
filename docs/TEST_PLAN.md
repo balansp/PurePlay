@@ -7,7 +7,7 @@ Run everything with:
 ```
 
 All automated tests run on the JVM (plain JUnit, kotlinx-coroutines-test, Turbine, Robolectric 4.16
-for Room/Compose). No emulator, device or real receiver is touched. **Last run: 176 tests, 0
+for Room/Compose). No emulator, device or real receiver is touched. **Last run: 191 tests, 0
 failures, 0 skipped.** The mock-receiver suite was re-run 10× and the HTTP suite 3× to check for
 flakiness (all passed after fixing the races described below).
 
@@ -98,7 +98,10 @@ Record date, phone model/Android version, AVR firmware, and result for each.
 
 ### Transport
 
-- [ ] Play, pause, resume, next, previous, seek (DLNA) all work; seek disabled on HEOS transport.
+- [ ] Play, pause, resume, next, previous all work.
+- [ ] Audio-info dialog shows "DLNA" transport after manual-IP connect and after app restart (auto-reconnect); if it shows HEOS, record it (seek unavailable).
+- [ ] Tap-to-seek and drag-to-seek forward/backward, playing and paused, for FLAC (16/44.1, 24/192), WAV, ALAC; position on the AVR matches; play/pause state unchanged; volume unchanged.
+- [ ] Rapid repeated taps on the seek bar: AVR ends at the last tapped position, no glitches or volume change.
 - [ ] Track end advances to the next track (all repeat/shuffle modes spot-checked).
 - [ ] Position in the app tracks the AVR.
 

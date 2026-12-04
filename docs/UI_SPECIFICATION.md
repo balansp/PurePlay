@@ -43,8 +43,12 @@ Top to bottom, edge-to-edge with system-inset padding (`safeDrawingPadding`):
    arrow, 28 dp in a 48 × 48 dp touch target, transparent, no border/label; white when available,
    `#777777` when disabled. The text column sits between them, so long titles ellipsize instead of
    overlapping. Content descriptions "Previous folder" / "Next folder".
-4. **Seek bar** — 4 dp white progress on `#333333`, tap or drag to seek (disabled when the
-   transport cannot seek), elapsed time left, duration right.
+4. **Seek bar** — 4 dp white progress on `#333333`, elapsed time left, duration right. 48 dp
+   touch target (only 24 dp of layout space, so nothing moved). Tap or drag anywhere; a 7 dp white
+   thumb and the elapsed time follow the finger; exactly one seek is sent on release. The chosen
+   position is held until the player/receiver reports it (stale reports cannot pull it back);
+   on failure the confirmed position returns. When the transport cannot seek (HEOS Play URL) or the
+   length is unknown, touching the bar shows a short message instead of silently doing nothing.
 5. **Controls** — Shuffle · Previous · **Play/Pause** · Next · Repeat. Play/pause: 64×64 dp circle,
    `#242424`, solid white 32 dp icon, no border/shadow.
 
