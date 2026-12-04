@@ -13,6 +13,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -80,6 +82,8 @@ class PlayerScreenTest {
                         onDevices = { log += "devices" },
                         onAudioInfo = { log += "info" },
                         onSeek = { log += "seek" },
+                        onPreviousFolder = { log += "prevFolder" },
+                        onNextFolder = { log += "nextFolder" },
                     ),
                     playlistVisible = playlistVisible,
                     artworkContent = { m -> ArtworkPlaceholder(m) },
@@ -199,5 +203,26 @@ class PlayerScreenTest {
         rule.onNodeWithTag(PlayerTags.SEEK_BAR).assert(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
         rule.onNodeWithTag(PlayerTags.SEEK_BAR).performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
         assertEquals(listOf("seek"), log)
+    }
+
+    @Test
+    fun folderButtonsFlankTrackInfoAndReflectAvailability() {
+        launch(PreviewPlayerState.copy(canPreviousFolder = true, canNextFolder = false,
+            track = SampleLibrary.pachaiNirame.copy(title = "A very long song title that would otherwise run underneath the folder buttons")))
+        rule.onNodeWithTag(PlayerTags.PREVIOUS_FOLDER).assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp).assertIsEnabled()
+        rule.onNodeWithTag(PlayerTags.NEXT_FOLDER).assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Previous folder").assertExists()
+        rule.onNodeWithContentDescription("Next folder").assertExists()
+        rule.onNodeWithTag(PlayerTags.PREVIOUS_FOLDER).performClick()
+        rule.onNodeWithTag(PlayerTags.NEXT_FOLDER).performClick()
+        assertEquals(listOf("prevFolder"), log)
+        val prev = rule.onNodeWithTag(PlayerTags.PREVIOUS_FOLDER).fetchSemanticsNode().boundsInRoot
+        val next = rule.onNodeWithTag(PlayerTags.NEXT_FOLDER).fetchSemanticsNode().boundsInRoot
+        val title = rule.onNodeWithText("A very long song title", substring = true).fetchSemanticsNode().boundsInRoot
+        assertTrue(title.left >= prev.right && title.right <= next.left)
+        assertTrue(title.center.y in prev.top..prev.bottom || prev.center.y in title.top..(title.bottom + 200f))
+        // Five playback controls unchanged.
+        listOf(PlayerTags.SHUFFLE, PlayerTags.PREVIOUS, PlayerTags.PLAY_PAUSE, PlayerTags.NEXT, PlayerTags.REPEAT)
+            .forEach { rule.onNodeWithTag(it).assertIsDisplayed() }
     }
 }

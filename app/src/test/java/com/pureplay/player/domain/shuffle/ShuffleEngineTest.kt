@@ -238,4 +238,78 @@ class ShuffleEngineTest {
         repeat(1100) { e.next(RepeatMode.OFF, true) }
         assertEquals(ShuffleEngine.MAX_HISTORY, e.historySnapshot.size)
     }
+
+    // ---- Folder navigation ----
+
+    @Test
+    fun `folder navigation with shuffle off goes to first song of adjacent folders`() {
+        val e = engine()
+        e.reset(items, ShuffleMode.SHUFFLE_OFF, startId = "B2")
+        assertEquals(ShuffleEngine.FolderNavigation(true, true), e.folderNavigation())
+        assertEquals("C1", e.jumpFolder(+1))
+        assertEquals(listOf("C2", "C3"), e.upcoming)
+        assertEquals(ShuffleEngine.FolderNavigation(true, false), e.folderNavigation())
+        assertNull(e.jumpFolder(+1))
+        assertEquals("B1", e.jumpFolder(-1))
+        assertEquals("A1", e.jumpFolder(-1))
+        assertEquals(ShuffleEngine.FolderNavigation(false, true), e.folderNavigation())
+        assertNull(e.jumpFolder(-1))
+        assertEquals("A1", e.currentId)
+    }
+
+    @Test
+    fun `single folder disables both directions`() {
+        val e = engine()
+        e.reset(items.filter { it.folderKey == "B" }, ShuffleMode.SHUFFLE_OFF)
+        assertEquals(ShuffleEngine.FolderNavigation(false, false), e.folderNavigation())
+        assertNull(e.jumpFolder(+1))
+    }
+
+    @Test
+    fun `shuffle folders follows the active shuffled folder sequence and starts at original first song`() {
+        val e = engine(5)
+        e.reset(items, ShuffleMode.SHUFFLE_FOLDERS)
+        val before = e.orderSnapshot
+        val folderSeq = before.map { it[0] }.distinct()
+        val cur = e.currentId!![0]
+        val idx = folderSeq.indexOf(cur)
+        val nav = e.folderNavigation()
+        assertEquals(idx > 0, nav.canPrevious); assertEquals(idx < 2, nav.canNext)
+        if (nav.canNext) {
+            assertEquals("${folderSeq[idx + 1]}1", e.jumpFolder(+1))
+        } else {
+            assertEquals("${folderSeq[idx - 1]}1", e.jumpFolder(-1))
+        }
+        assertEquals(before, e.orderSnapshot) // not regenerated
+    }
+
+    @Test
+    fun `shuffle all navigates original folder order without regenerating the remaining order`() {
+        val e = engine(9)
+        e.reset(items, ShuffleMode.SHUFFLE_ALL_SONGS, startId = "B2")
+        val upcomingBefore = e.upcoming
+        assertEquals("C1", e.jumpFolder(+1))
+        assertEquals(upcomingBefore.filter { it != "C1" }, e.upcoming)
+        assertEquals("B2", e.previous(RepeatMode.OFF))
+    }
+
+    @Test
+    fun `shuffle within folders starts with the target folder's first shuffled song`() {
+        val e = engine(11)
+        e.reset(items, ShuffleMode.SHUFFLE_OFF, startId = "A1")
+        e.setMode(ShuffleMode.SHUFFLE_SONGS_WITHIN_FOLDERS)
+        val order = e.orderSnapshot
+        val expected = order.first { it.startsWith("B") }
+        assertEquals(expected, e.jumpFolder(+1))
+        assertEquals(order, e.orderSnapshot)
+        assertEquals(order.filter { it.startsWith("B") }.drop(1), e.upcoming.take(2))
+    }
+
+    @Test
+    fun `previous track after a folder jump returns to the track that was playing`() {
+        val e = engine()
+        e.reset(items, ShuffleMode.SHUFFLE_OFF, startId = "B2")
+        e.jumpFolder(+1)
+        assertEquals("B2", e.previous(RepeatMode.OFF))
+    }
 }

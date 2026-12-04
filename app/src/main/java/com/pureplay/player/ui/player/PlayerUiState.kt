@@ -20,6 +20,8 @@ data class PlayerUiState(
     val connection: ConnectionState = ConnectionState.DISCONNECTED,
     val rows: List<PlaylistRow> = emptyList(),
     val errorMessage: String? = null,
+    val canPreviousFolder: Boolean = false,
+    val canNextFolder: Boolean = false,
 )
 
 /** All user intents from the main player. */
@@ -35,4 +37,6 @@ data class PlayerActions(
     val onTrackClick: (String) -> Unit = {},
     val onRemoveTrack: (String) -> Unit = {},
     val onAudioInfo: () -> Unit = {},
+    val onPreviousFolder: () -> Unit = {},
+    val onNextFolder: () -> Unit = {},
 )

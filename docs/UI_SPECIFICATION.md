@@ -38,6 +38,11 @@ Top to bottom, edge-to-edge with system-inset padding (`safeDrawingPadding`):
 3. **Track info** — title (22 sp semibold), "Album · Artist" (16 sp secondary), quality line
    (14 sp secondary, e.g. `FLAC · 16-bit / 44.1 kHz`, `DSD64 · 2.8224 MHz`). Only values read from
    the file are shown. Tapping the quality line opens the audio-information dialog.
+   **Folder navigation:** Previous Folder and Next Folder buttons flank the track information
+   (`Previous Folder | track info | Next Folder`). Original outlined-folder icons with a left/right
+   arrow, 28 dp in a 48 × 48 dp touch target, transparent, no border/label; white when available,
+   `#777777` when disabled. The text column sits between them, so long titles ellipsize instead of
+   overlapping. Content descriptions "Previous folder" / "Next folder".
 4. **Seek bar** — 4 dp white progress on `#333333`, tap or drag to seek (disabled when the
    transport cannot seek), elapsed time left, duration right.
 5. **Controls** — Shuffle · Previous · **Play/Pause** · Next · Repeat. Play/pause: 64×64 dp circle,

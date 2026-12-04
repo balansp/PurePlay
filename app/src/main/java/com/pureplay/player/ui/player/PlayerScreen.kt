@@ -87,6 +87,8 @@ object PlayerTags {
     const val REPEAT = "repeat"
     const val NEXT = "next"
     const val PREVIOUS = "previous"
+    const val PREVIOUS_FOLDER = "previous_folder"
+    const val NEXT_FOLDER = "next_folder"
     const val FOLDERS = "folders"
     const val DEVICES = "devices"
     const val SEEK_BAR = "seek_bar"
@@ -277,7 +279,11 @@ fun ArtworkPlaceholder(modifier: Modifier = Modifier) {
 @Composable
 private fun TrackInfo(state: PlayerUiState, actions: PlayerActions) {
     val track = state.track
-    Column(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    // Previous Folder | centred track information | Next Folder. The text column takes the space
+    // between the 48 dp buttons, so long titles ellipsize instead of overlapping them.
+    Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    FolderNavButton(PureIcons.PreviousFolder, "Previous folder", state.canPreviousFolder, actions.onPreviousFolder, PlayerTags.PREVIOUS_FOLDER)
+    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             track?.title ?: "No track",
             fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = PureColors.TextPrimary,
@@ -305,6 +311,15 @@ private fun TrackInfo(state: PlayerUiState, actions: PlayerActions) {
             Spacer(Modifier.height(4.dp))
             Text(it, fontSize = 13.sp, color = PureColors.TextPrimary, maxLines = 2, textAlign = TextAlign.Center)
         }
+    }
+    FolderNavButton(PureIcons.NextFolder, "Next folder", state.canNextFolder, actions.onNextFolder, PlayerTags.NEXT_FOLDER)
+    }
+}
+
+@Composable
+private fun FolderNavButton(icon: ImageVector, description: String, enabled: Boolean, onClick: () -> Unit, tag: String) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp).testTag(tag)) {
+        Icon(icon, contentDescription = description, tint = if (enabled) PureColors.Active else PureColors.Disabled, modifier = Modifier.size(28.dp))
     }
 }
 

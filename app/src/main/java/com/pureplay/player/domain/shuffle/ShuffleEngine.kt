@@ -29,6 +29,11 @@ class ShuffleEngine(private val random: Random = Random.Default) {
         private set
 
     private var items: List<SequenceItem> = emptyList()
+        set(value) {
+            field = value
+            folderOf = value.associate { it.id to it.folderKey }
+        }
+    private var folderOf: Map<String, String> = emptyMap()
     private var order: MutableList<String> = mutableListOf()
     private var cursor: Int = -1
     private val history = ArrayDeque<String>()
@@ -150,6 +155,59 @@ class ShuffleEngine(private val random: Random = Random.Default) {
         val prefix = if (mode == ShuffleMode.SHUFFLE_OFF) emptyList()
         else order.take(cursor.coerceAtLeast(0)).filter { it in ids && it != current }
         rebuild(current, prefix)
+    }
+
+    data class FolderNavigation(val canPrevious: Boolean, val canNext: Boolean)
+
+    /**
+     * Folder order used for Previous/Next Folder: the active shuffled folder sequence in
+     * SHUFFLE_FOLDERS, otherwise the original (natural, hierarchical) folder order. Folders without
+     * queued tracks never appear, so empty folders are skipped by construction.
+     */
+    private fun folderSequence(): List<String> =
+        if (mode == ShuffleMode.SHUFFLE_FOLDERS) order.mapNotNull(folderOf::get).distinct()
+        else items.map { it.folderKey }.distinct()
+
+    fun folderNavigation(): FolderNavigation {
+        val folder = currentId?.let(folderOf::get) ?: return FolderNavigation(false, false)
+        val seq = folderSequence()
+        val i = seq.indexOf(folder)
+        if (seq.size <= 1 || i < 0) return FolderNavigation(false, false)
+        return FolderNavigation(i > 0, i < seq.lastIndex)
+    }
+
+    /**
+     * Makes the first track of the previous ([direction] = -1) or next (+1) folder current and
+     * returns it, or null when there is no such folder. Explicit, so it ignores repeat mode.
+     * The existing order is reused, never regenerated:
+     * - OFF / SHUFFLE_FOLDERS / SHUFFLE_SONGS_WITHIN_FOLDERS: the cursor moves to the target inside
+     *   the current order (folder blocks are contiguous there).
+     * - SHUFFLE_ALL_SONGS: the target is moved to directly after the current track and becomes
+     *   current; the remaining random order is untouched.
+     * Target track: the folder's first track in its shuffled block for SHUFFLE_SONGS_WITHIN_FOLDERS,
+     * otherwise its first track in original order.
+     */
+    fun jumpFolder(direction: Int): String? {
+        val current = currentId ?: return null
+        val seq = folderSequence()
+        val i = seq.indexOf(folderOf[current])
+        if (i < 0) return null
+        val targetFolder = seq.getOrNull(i + direction) ?: return null
+        val target = (if (mode == ShuffleMode.SHUFFLE_SONGS_WITHIN_FOLDERS) order.firstOrNull { folderOf[it] == targetFolder } else null)
+            ?: items.first { it.folderKey == targetFolder }.id
+        pushHistory(current)
+        val idx = order.indexOf(target)
+        if (mode == ShuffleMode.SHUFFLE_ALL_SONGS || idx < 0) {
+            if (idx >= 0) {
+                order.removeAt(idx)
+                if (idx < cursor) cursor--
+            }
+            order.add(cursor + 1, target)
+            cursor++
+        } else {
+            cursor = idx
+        }
+        return currentId
     }
 
     private fun pushHistory(id: String) {

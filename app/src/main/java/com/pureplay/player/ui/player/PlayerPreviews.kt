@@ -24,6 +24,8 @@ val PreviewPlayerState = PlayerUiState(
     outputName = "Denon AVR-X1800H",
     connection = ConnectionState.CONNECTED,
     rows = PlaylistRows.build(SampleLibrary.tracks),
+    canPreviousFolder = true,
+    canNextFolder = false,
 )
 
 @Composable

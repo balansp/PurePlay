@@ -67,6 +67,8 @@ class PlayerViewModel @Inject constructor(
         onSeek = { ms -> launch { controller.seekTo(ms) } },
         onTrackClick = { id -> launch { controller.playTrack(id) } },
         onRemoveTrack = { id -> launch { controller.removeTrack(id) } },
+        onPreviousFolder = { launch { controller.previousFolder() } },
+        onNextFolder = { launch { controller.nextFolder() } },
     )
 
     private fun launch(block: suspend () -> Unit) { viewModelScope.launch { block() } }
@@ -91,6 +93,8 @@ class PlayerViewModel @Inject constructor(
                 connection = r.connection,
                 rows = rows,
                 errorMessage = pb.errorMessage.takeIf { pb.status == PlaybackStatus.ERROR },
+                canPreviousFolder = c.canPreviousFolder,
+                canNextFolder = c.canNextFolder,
             )
         }
     }

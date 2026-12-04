@@ -11,6 +11,7 @@ import com.pureplay.player.testutil.FakePersistence
 import com.pureplay.player.testutil.FakeTransport
 import com.pureplay.player.ui.components.SampleLibrary
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -260,5 +261,51 @@ class PlaybackControllerTest {
         runCurrent()
         assertEquals(PlaybackStatus.ERROR, c.state.value.playback.status)
         assertEquals("Receiver disconnected", c.state.value.playback.errorMessage)
+    }
+
+    @Test
+    fun `folder navigation from Kannalane in Bombay starts Roja and Alaipayuthey first songs`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = controller(FakePersistence(tracks))
+        c.restore()
+        c.playTrack(tracks.first { it.title == "Kannalane" }.id)
+        assertTrue(c.state.value.canPreviousFolder && c.state.value.canNextFolder)
+        c.previousFolder()
+        assertEquals("Chinna Chinna Aasai", c.state.value.playback.currentTrack?.title)
+        assertEquals("load:Chinna Chinna Aasai@0:play", t.calls.last())
+        assertFalse(c.state.value.canPreviousFolder)
+        c.playTrack(tracks.first { it.title == "Kannalane" }.id)
+        c.nextFolder()
+        assertEquals("Pachai Nirame", c.state.value.playback.currentTrack?.title)
+        assertFalse(c.state.value.canNextFolder)
+        val calls = t.calls.size
+        c.nextFolder() // unavailable: no command
+        assertEquals(calls, t.calls.size)
+        // Previous/next song keep their behaviour.
+        c.next()
+        assertEquals("Snehithane", c.state.value.playback.currentTrack?.title)
+        assertEquals(tracks, c.state.value.queue) // visible hierarchy unchanged
+    }
+
+    @Test
+    fun `folder navigation works with repeat one and is disabled for a single folder`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, _) = controller(FakePersistence(tracks))
+        c.restore()
+        c.cycleRepeat(); c.cycleRepeat()
+        assertEquals(RepeatMode.ONE, c.state.value.repeat)
+        c.nextFolder()
+        assertEquals("Kannalane", c.state.value.playback.currentTrack?.title)
+
+        val (single, _) = controller(FakePersistence(tracks.take(3)))
+        single.restore()
+        assertFalse(single.state.value.canPreviousFolder || single.state.value.canNextFolder)
+    }
+
+    @Test
+    fun `rapid folder presses are serialised and each produces one transition`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = controller(FakePersistence(tracks))
+        c.restore()
+        kotlinx.coroutines.coroutineScope { repeat(5) { launch { c.nextFolder() } } }
+        assertEquals("Pachai Nirame", c.state.value.playback.currentTrack?.title)
+        assertEquals(listOf("load:Kannalane@0:play", "load:Pachai Nirame@0:play"), t.calls)
     }
 }

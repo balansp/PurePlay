@@ -99,6 +99,14 @@ control port is unavailable, increases are refused and decreases use HEOS `volum
 * Repeat ALL starts a new cycle (re-shuffled, avoiding an immediate repeat across the boundary).
 * Previous uses play history (bounded to 500) so it returns to what was actually heard; the
   controller restarts the current track instead if more than 3 s have elapsed.
+* Folder navigation (`ShuffleEngine.jumpFolder`, `PlaybackController.previousFolder/nextFolder`):
+  folders are those present in the queue (empty folders cannot appear). Folder order is the
+  original hierarchy, except SHUFFLE_FOLDERS which uses the active shuffled folder sequence.
+  Target song: first in original order (OFF / ALL / FOLDERS) or first of the folder's shuffled block
+  (SONGS_WITHIN_FOLDERS). The existing order is reused — the cursor moves (or, in SHUFFLE_ALL, the
+  target is moved next) — never regenerated. Explicit, so Repeat One does not block it; no wrap.
+  Availability is published in `ControllerState.canPreviousFolder/canNextFolder` after every
+  serialised controller operation; transitions use the normal load path (no volume commands).
 * Randomness is injected (`Random(seed)`) for deterministic tests.
 
 ## Persistence

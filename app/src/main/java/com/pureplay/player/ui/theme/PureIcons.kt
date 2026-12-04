@@ -118,6 +118,10 @@ object PureIcons {
     val Receiver = icon("Receiver", listOf("M3 7.5h18v9H3z", "M6 19v-2.5", "M18 19v-2.5", "M6.5 12h4"), fills = listOf(circle(16f, 12f, 1.6f)))
     val Refresh = icon("Refresh", listOf("M20 12a8 8 0 1 1-2.6-5.9L20 8.5", "M20 3.5v5h-5"))
     val Remove = icon("Remove", listOf("M7 12h10"))
+
+    private const val FOLDER_OUTLINE = "M2.5 6A1.5 1.5 0 0 1 4 4.5h5l2 2h9A1.5 1.5 0 0 1 21.5 8v10A1.5 1.5 0 0 1 20 19.5H4A1.5 1.5 0 0 1 2.5 18z"
+    val PreviousFolder = icon("PreviousFolder", listOf(FOLDER_OUTLINE, "M16.5 13H7.5", "M10.5 10l-3 3 3 3"), strokeWidth = 1.5f)
+    val NextFolder = icon("NextFolder", listOf(FOLDER_OUTLINE, "M7.5 13h9", "M13.5 10l3 3-3 3"), strokeWidth = 1.5f)
     val Speaker = icon("Speaker",
         strokes = listOf("M15.5 8.5a5 5 0 0 1 0 7", "M18.5 5.5a9 9 0 0 1 0 13"),
         fills = listOf("M3 9.5h3.5L11 5.5v13l-4.5-4H3z"))
