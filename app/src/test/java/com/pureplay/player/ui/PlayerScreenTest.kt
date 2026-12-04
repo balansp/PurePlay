@@ -267,13 +267,17 @@ class PlayerScreenTest {
         status = SoundModeStatus()
         rule.onNodeWithTag(PlayerTags.SOUND_MODE).assertIsNotEnabled()
         rule.onNodeWithText("Sound mode —", useUnmergedTree = true).assertIsDisplayed()
-        // Artwork keeps its size and place; touch targets of quality line, sound mode and seek bar never overlap.
-        assertEquals(artwork, rule.onNodeWithTag(PlayerTags.ARTWORK).getUnclippedBoundsInRoot())
-        val quality = rule.onNodeWithTag(PlayerTags.QUALITY).getUnclippedBoundsInRoot()
+        // Second header row: 4 dp below the top row, right-aligned with the cast icon, never overlapping it.
+        val cast = rule.onNodeWithTag(PlayerTags.DEVICES).getUnclippedBoundsInRoot()
         val row = rule.onNodeWithTag(PlayerTags.SOUND_MODE).getUnclippedBoundsInRoot()
-        val seek = rule.onNodeWithTag(PlayerTags.SEEK_BAR).getUnclippedBoundsInRoot()
-        assertTrue("$quality / $row", quality.bottom <= row.top)
-        assertTrue("$row / $seek", row.bottom <= seek.top)
+        val castIconRight = (cast.left + cast.right) / 2 + 12.dp
+        assertEquals(castIconRight.value, (row.right - 12.dp).value, 0.6f) // chevron edge = cast icon edge
+        assertTrue("$cast / $row", row.top >= cast.bottom)
+        assertEquals(52f + 4f - 6f, (row.top - rule.onNodeWithTag(PlayerTags.FOLDERS).getUnclippedBoundsInRoot().top).value, 0.6f) // 40 dp button centred in the 52 dp row
+        // Not in the track information any more; the artwork keeps its size.
+        assertTrue(row.bottom <= artwork.top + 48.dp)
+        rule.onNodeWithTag(PlayerTags.ARTWORK).getUnclippedBoundsInRoot().let { assertEquals((artwork.right - artwork.left).value, (it.right - it.left).value, 0.5f) }
+        assertTrue(rule.onNodeWithTag(PlayerTags.QUALITY).getUnclippedBoundsInRoot().top > row.bottom)
         status = SoundModeStatus(raw = "STEREO", pending = SoundMode.MATRIX)
         rule.onNodeWithTag(PlayerTags.SOUND_MODE).assertIsNotEnabled()
         assertTrue(log.isEmpty())

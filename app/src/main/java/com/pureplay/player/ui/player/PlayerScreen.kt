@@ -43,6 +43,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -149,6 +150,8 @@ fun PlayerScreen(
 
 @Composable
 private fun Header(state: PlayerUiState, actions: PlayerActions) {
+    // Drawn above the artwork so the sound mode row's touch target (extending downward) wins there.
+    Column(Modifier.fillMaxWidth().zIndex(1f)) {
     Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = actions.onFolders, modifier = Modifier.testTag(PlayerTags.FOLDERS)) {
             Icon(PureIcons.FolderStack, contentDescription = "Browse folders", tint = PureColors.Active, modifier = Modifier.size(26.dp))
@@ -179,6 +182,12 @@ private fun Header(state: PlayerUiState, actions: PlayerActions) {
                 modifier = Modifier.size(24.dp),
             )
         }
+    }
+    state.soundMode?.let { sm ->
+        Spacer(Modifier.height(4.dp))
+        // Right-aligned with the cast icon's right edge (24 dp icon centred in its 48 dp button).
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { SoundModeRow(sm, actions.onSoundMode) }
+    }
     }
 }
 
@@ -257,10 +266,7 @@ private fun TrackInfo(state: PlayerUiState, actions: PlayerActions) {
     val track = state.track
     // Previous Folder | centred track information | Next Folder. The text column takes the space
     // between the 48 dp buttons, so long titles ellipsize instead of overlapping them.
-    // With the sound mode row, 12 dp remain below it for the seek bar's expanded touch zone, so no
-    // touch targets overlap. The space comes from the artwork region's free area, not the artwork.
-    val soundMode = state.soundMode
-    Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = if (soundMode != null) 12.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
     FolderNavButton(PureIcons.PreviousFolder, "Previous folder", state.canPreviousFolder, actions.onPreviousFolder, PlayerTags.PREVIOUS_FOLDER)
     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
@@ -286,7 +292,6 @@ private fun TrackInfo(state: PlayerUiState, actions: PlayerActions) {
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
-        if (soundMode != null) SoundModeRow(soundMode, actions.onSoundMode)
         state.errorMessage?.let {
             Spacer(Modifier.height(4.dp))
             Text(it, fontSize = 13.sp, color = PureColors.TextPrimary, maxLines = 2, textAlign = TextAlign.Center)
@@ -296,27 +301,36 @@ private fun TrackInfo(state: PlayerUiState, actions: PlayerActions) {
     }
 }
 
-/** "[audio] Stereo [v]": receiver-confirmed mode with a real 48 dp touch target. */
+/**
+ * "[audio] Stereo [v]": receiver-confirmed mode. 20 dp of layout (keeps the header compact); the
+ * 48 dp touch target extends downward only, away from the cast icon above.
+ */
 @Composable
 private fun SoundModeRow(status: SoundModeStatus, onClick: () -> Unit) {
     val enabled = status.canSelect
-    val tint = if (enabled) PureColors.TextSecondary else PureColors.Disabled
+    val tint = if (enabled) PureColors.TextTertiary else PureColors.Disabled
     Row(
         Modifier
-            .heightIn(min = 48.dp)
+            .layout { measurable, constraints ->
+                val touch = 48.dp.roundToPx()
+                val placeable = measurable.measure(constraints.copy(minHeight = touch, maxHeight = touch))
+                layout(placeable.width, 20.dp.roundToPx()) { placeable.place(0, 0) }
+            }
             .testTag(PlayerTags.SOUND_MODE)
             .clickable(enabled = enabled, onClickLabel = "Change sound mode", role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 contentDescription = "Receiver sound mode: ${status.label ?: "unknown"}"
             }
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(start = 8.dp, end = 12.dp),
+        verticalAlignment = Alignment.Top,
     ) {
+        Row(Modifier.height(20.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(PureIcons.Waveform, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
         Spacer(Modifier.width(6.dp))
         Text(status.label ?: "Sound mode —", fontSize = 12.sp, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.width(4.dp))
         Icon(PureIcons.ChevronDown, contentDescription = null, tint = tint, modifier = Modifier.size(12.dp))
+        }
     }
 }
 
