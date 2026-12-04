@@ -59,6 +59,8 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             isReturnDefaultValues = true
+            // MockK's inline agent attaches in-process (external attach is unreliable in long runs).
+            all { it.jvmArgs("-Djdk.attach.allowAttachSelf=true", "-XX:+EnableDynamicAgentLoading") }
         }
     }
 

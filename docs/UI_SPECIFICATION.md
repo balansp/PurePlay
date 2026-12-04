@@ -31,7 +31,9 @@ Top to bottom, edge-to-edge with system-inset padding (`safeDrawingPadding`):
 1. **Header (48 dp)** — stacked-folder icon (left, opens folder browser) and, next to it, a
    list-music icon (24 dp, 48 dp touch target, white, transparent) that opens the Active Playlist; receiver name in
    secondary text and cast icon (right, opens device selector). Cast icon is white when connected,
-   grey otherwise. "Connecting…" / "Not connected" replace the name transiently.
+   grey otherwise. Output status: `Denon AVR-X1800H` (connected), `Denon AVR-X1800H…`
+   (connecting/reconnecting), `Denon AVR-X1800H — ✕` in `#777777` (preferred but unavailable),
+   `This Phone` (phone preferred).
    **Vertical rhythm (compact, top-anchored):** 8 dp header → artwork, 24 dp artwork → title,
    4 dp between title / album / quality, 24 dp quality → visible seek track. The artwork is the
    largest square that fits (`weight(1f, fill = false)`): full width on tall phones, smaller on short

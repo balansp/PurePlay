@@ -162,15 +162,20 @@ private fun Header(state: PlayerUiState, actions: PlayerActions) {
             Icon(PureIcons.ListMusic, contentDescription = "Open playlist", tint = PureColors.Active, modifier = Modifier.size(24.dp))
         }
         Spacer(Modifier.weight(1f))
-        val label = when (state.connection) {
-            ConnectionState.CONNECTING -> "Connecting…"
-            ConnectionState.DISCOVERING -> state.outputName
-            ConnectionState.FAILED -> "Not connected"
+        // Connected: name · connecting: name… · preferred but unavailable: name — ✕ · phone: This Phone.
+        val connecting = state.connection == ConnectionState.CONNECTING ||
+            (state.receiverPreferred && state.connection == ConnectionState.DISCOVERING)
+        val unavailable = state.receiverPreferred && state.connection != ConnectionState.CONNECTED && !connecting
+        val label = when {
+            state.connection == ConnectionState.CONNECTED -> state.outputName
+            connecting -> if (state.receiverPreferred) "${state.outputName}…" else "Connecting…"
+            unavailable -> "${state.outputName} — ✕"
+            state.connection == ConnectionState.FAILED -> "Not connected"
             else -> state.outputName
         }
         Text(
             label,
-            color = if (state.connection == ConnectionState.FAILED) PureColors.Disabled else PureColors.TextSecondary,
+            color = if (unavailable || state.connection == ConnectionState.FAILED) PureColors.Disabled else PureColors.TextSecondary,
             fontSize = 15.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

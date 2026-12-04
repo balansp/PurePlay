@@ -16,7 +16,9 @@ data class PlayerUiState(
     val canSeek: Boolean = true,
     val shuffle: ShuffleMode = ShuffleMode.SHUFFLE_OFF,
     val repeat: RepeatMode = RepeatMode.OFF,
-    val outputName: String = "This phone",
+    val outputName: String = "This Phone",
+    /** The user prefers a receiver (it may be connecting or unavailable). */
+    val receiverPreferred: Boolean = false,
     val connection: ConnectionState = ConnectionState.DISCONNECTED,
     val errorMessage: String? = null,
     val canPreviousFolder: Boolean = false,

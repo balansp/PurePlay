@@ -82,8 +82,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
    or **Play now**.
 3. **Connect the receiver** — phone and AVR on the same Wi-Fi/LAN. Tap the cast icon (top-right),
    wait for discovery or enter the AVR's IP address, and choose the receiver. Choosing it is the
-   authorisation; PurePlay remembers it and reconnects on later launches *without* starting
-   playback or touching volume.
+   authorisation; PurePlay remembers the choice (receiver or This phone) and on later launches
+   reconnects to the receiver — retrying if it is unavailable — *without* starting playback or
+   touching volume. The header shows `Denon AVR-X1800H`, `Denon AVR-X1800H…` (connecting),
+   `Denon AVR-X1800H — ✕` (unavailable, retrying) or `This Phone`.
 4. **Receiver settings recommended before first use** (on the AVR, not in PurePlay):
    - **Network ▸ Network Control ▸ Always On** (keeps HEOS/control ports reachable).
    - **Setup ▸ Audio ▸ Volume ▸ Limit** set conservatively (e.g. 60 / −20 dB) for initial testing.
@@ -103,5 +105,5 @@ increases volume automatically.
 ## Status
 
 Built and tested in this environment (see [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md)):
-249 automated tests pass; debug APK 41.6 MB (unminified, debuggable); release APK 4.36 MB (R8).
+260 automated tests pass; debug APK 41.6 MB (unminified, debuggable); release APK 4.36 MB (R8).
 **Nothing has been verified against a physical AVR-X1800H or on a physical Android device yet.**

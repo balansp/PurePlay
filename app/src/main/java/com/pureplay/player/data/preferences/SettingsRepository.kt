@@ -19,6 +19,9 @@ import javax.inject.Singleton
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "pureplay")
 
+/** Output the user last chose explicitly. Never changed by failures or disconnections. */
+enum class PreferredOutput { PHONE, RECEIVER }
+
 /** Authorised receiver as stored on disk. Volume is intentionally never stored. */
 data class SavedReceiver(val host: String, val name: String, val model: String?, val udn: String?, val serial: String?)
 
@@ -32,6 +35,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val POSITION = longPreferencesKey("position_ms")
         val LAST_BROWSE = stringPreferencesKey("last_browse")
         val COMPLETED = stringSetPreferencesKey("completed_tracks")
+        val PREFERRED_OUTPUT = stringPreferencesKey("preferred_output")
         val RECEIVER_HOST = stringPreferencesKey("receiver_host")
         val RECEIVER_NAME = stringPreferencesKey("receiver_name")
         val RECEIVER_MODEL = stringPreferencesKey("receiver_model")
@@ -70,6 +74,14 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun lastBrowseLocation(): String? = context.dataStore.data.first()[Keys.LAST_BROWSE]
     suspend fun saveBrowseLocation(value: String?) {
         context.dataStore.edit { if (value == null) it.remove(Keys.LAST_BROWSE) else it[Keys.LAST_BROWSE] = value }
+    }
+
+    /** Null when never chosen (older installs: a saved receiver then implies RECEIVER). */
+    suspend fun preferredOutput(): PreferredOutput? =
+        context.dataStore.data.first()[Keys.PREFERRED_OUTPUT]?.let { runCatching { PreferredOutput.valueOf(it) }.getOrNull() }
+
+    suspend fun savePreferredOutput(output: PreferredOutput) {
+        context.dataStore.edit { it[Keys.PREFERRED_OUTPUT] = output.name }
     }
 
     suspend fun savedReceiver(): SavedReceiver? {

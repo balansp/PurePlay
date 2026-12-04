@@ -7,7 +7,7 @@ Run everything with:
 ```
 
 All automated tests run on the JVM (plain JUnit, kotlinx-coroutines-test, Turbine, Robolectric 4.16
-for Room/Compose). No emulator, device or real receiver is touched. **Last run: 249 tests, 0
+for Room/Compose). No emulator, device or real receiver is touched. **Last run: 260 tests, 0
 failures, 0 skipped.** The mock-receiver suite was re-run 10× and the HTTP suite 3× to check for
 flakiness (all passed after fixing the races described below).
 
@@ -30,6 +30,8 @@ flakiness (all passed after fixing the races described below).
 | `FolderAndDeviceUiTest` (Robolectric Compose) | 13 | Folder navigation/counts/breadcrumb, clickable and deeply nested breadcrumbs, tri-state select all, Play all / Shuffle & play with and without selection, rapid presses, empty/unreadable folders, recursive selection → 9 tracks without duplicates, single file add, search, device selector, manual IP validation |
 | `VolumeOverlayTest` (Robolectric Compose) | 7 | Overlay size, confirmed value / `--`, 2 s dismissal with timer reset, hide on disconnect, touch pass-through, Active Playlist positioning (8 dp, centred), progress over effective range and clamping |
 | `ActivePlaylistTest` (Robolectric Compose) | 6 | Hierarchy and summary, every status, shuffled history and actual next, tap keeps screen open, long-press removal confirmation, mini-player and back, 5,000-song list opened at the current song, indicators driven by the real controller incl. disconnection |
+| `ReceiverReconnectTest` (Robolectric + simulated AVR) | 7 | Auto-connect on load at last IP without side effects, IP change rediscovered by serial (impostor rejected), unavailable receiver retried with preference kept and no phone fallback, reconnection after loss without play/volume/sound-mode changes, switch to phone during an attempt wins and persists, switch back, single connection under repeated starts, DataStore persistence |
+| `ReconnectLoopTest` | 2 | Backoff 2/5/10/20/30/30 s, immediate retry on network return, no attempts offline, single flight, cancel |
 | `ScreenshotTest` | 5 | Renders `docs/screenshots/player_and_playlist.png`, `active_playlist_shuffled.png`, `volume_overlay.png`, `file_explorer.png` and `sound_mode.png` |
 
 ### Simulated receiver (`MockReceiver`)

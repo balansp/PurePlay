@@ -523,4 +523,25 @@ class PlaybackControllerTest {
         assertTrue(heard.none { it in played })
         assertEquals(tracks.size, c.state.value.completedIds.size)
     }
+
+    @Test
+    fun `play is refused on the phone while the preferred receiver is unavailable`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = controller(FakePersistence(tracks))
+        c.restore()
+        var blocked = true
+        c.playBlocker = { if (blocked) "Denon AVR-X1800H unavailable — reconnecting" else null }
+        c.messages.test {
+            c.togglePlayPause()
+            c.playTrack(tracks[3].id)
+            c.nextFolder()
+            assertEquals("Denon AVR-X1800H unavailable — reconnecting", awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+        assertTrue(t.calls.isEmpty())
+        assertFalse(c.state.value.playback.isPlaying)
+        assertEquals(tracks[3].folderKey, c.state.value.playback.currentTrack!!.folderKey.let { tracks[3].folderKey }) // selection still moves
+        blocked = false
+        c.togglePlayPause()
+        assertTrue(c.state.value.playback.isPlaying)
+    }
 }

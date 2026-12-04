@@ -83,9 +83,22 @@ selection (see above). It never powers the receiver on.
 
 ## Reconnection behaviour
 
-Automatic reconnection (app start, network loss with bounded exponential backoff 2 → 30 s, 5 tries)
-only re-opens control channels after re-verifying identity. It never sends play, never powers on,
-never touches volume. After a connection loss, output falls back to the phone in a paused state.
+The preferred output (PHONE or RECEIVER + name, UDN/serial, last IP) is stored in DataStore and
+changes only on an explicit selection in the device dialog — never because of failures.
+
+* **On load:** PHONE ▸ no receiver contact. RECEIVER ▸ connect at the last IP, else rediscover and
+  match the stored UDN/serial (a device with a different identity is never used).
+* **While preferred but unavailable:** retries at 2, 5, 10, 20, 30 s, then every 30 s, while the app
+  process runs; immediately when a network becomes available; no attempts while offline. One
+  attempt at a time; an explicit choice cancels pending attempts and a stale attempt cannot open a
+  session afterwards.
+* Reconnection only re-opens control channels after identity verification (`MV?`/`MS?` reads and
+  HEOS `get_players`/`register_for_change_events`). It never sends play, powers on, changes volume,
+  sound mode or input, and never replays earlier commands.
+* The phone is never used as a silent fallback: while the receiver is preferred but not connected,
+  starting playback is refused with "… unavailable — reconnecting" (pausing still works).
+* Choosing **This phone** stores PHONE, cancels all receiver work, closes the session and restores
+  normal Android volume keys; PurePlay does not reconnect until the receiver is chosen again.
 
 ## Required precautions for the first physical tests
 

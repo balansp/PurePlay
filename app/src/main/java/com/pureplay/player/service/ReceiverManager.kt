@@ -17,6 +17,7 @@ import com.pureplay.player.network.MediaUrlPublisher
 import com.pureplay.player.network.ReceiverDiscovery
 import com.pureplay.player.network.ReceiverIdentifier
 import com.pureplay.player.network.ReceiverSession
+import com.pureplay.player.network.ReceiverPorts
 import com.pureplay.player.network.RemoteTransport
 import com.pureplay.player.network.SessionEvent
 import com.pureplay.player.network.dlna.DlnaClient
@@ -29,6 +30,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
+import android.net.ConnectivityManager
+import android.net.Network
+import java.util.concurrent.atomic.AtomicLong
+import com.pureplay.player.data.preferences.PreferredOutput
 import com.pureplay.player.domain.soundmode.SoundMode
 import com.pureplay.player.domain.soundmode.SoundModeResult
 import com.pureplay.player.domain.soundmode.SoundModeStatus
@@ -66,16 +75,27 @@ class ReceiverManager @Inject constructor(
     private var sessionJob: Job? = null
     private var soundModeJob: Job? = null
     private var soundModeSync: SoundModeSync? = null
-    private var userDisconnected = false
+    /** Preferred output (explicit user choice), distinct from the actual connection in [state]. */
+    private val preferReceiver = MutableStateFlow(false)
+    /** Incremented on every explicit user choice; older connection attempts check it and give up. */
+    private val choice = AtomicLong(0)
+    internal var reconnect = ReconnectLoop(scope, isOnline = ::isOnline)
+
+    // Test seams; production uses SSDP/HEOS discovery and the standard receiver ports.
+    internal var discover: suspend (host: String?) -> List<ReceiverDevice> = { discovery.discover(it) }
+    internal var ports = ReceiverPorts()
 
     private val _state = MutableStateFlow(ReceiverState())
-    val state: StateFlow<ReceiverState> = _state.asStateFlow()
 
     private val _discovered = MutableStateFlow<List<ReceiverDevice>>(emptyList())
     val discovered: StateFlow<List<ReceiverDevice>> = _discovered.asStateFlow()
 
     private val _savedReceiver = MutableStateFlow<SavedReceiver?>(null)
     val savedReceiver: StateFlow<SavedReceiver?> = _savedReceiver.asStateFlow()
+
+    val state: StateFlow<ReceiverState> = combine(_state, _savedReceiver, preferReceiver) { st, saved, prefer ->
+        st.copy(preferredName = saved?.name?.takeIf { prefer })
+    }.stateIn(scope, SharingStarted.Eagerly, ReceiverState())
 
     private val urlPublisher = object : MediaUrlPublisher {
         override val urlPrefix: String? get() = publisher.urlPrefix
@@ -86,6 +106,16 @@ class ReceiverManager @Inject constructor(
     init {
         scope.launch {
             guard.volumeFlow.collect { v -> _state.update { it.copy(volume = v, volumeCeiling = guard.effectiveCeiling) } }
+        }
+        // While the receiver is preferred but unavailable, never fall back to phone audio.
+        controller.playBlocker = {
+            if (preferReceiver.value && session == null) "${_savedReceiver.value?.name ?: "Receiver"} unavailable — reconnecting" else null
+        }
+        // Retry at once when a network comes back (no polling while offline).
+        runCatching {
+            context.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = reconnect.kick()
+            })
         }
         val locks = StreamingLocks(context)
         scope.launch {
@@ -107,38 +137,74 @@ class ReceiverManager @Inject constructor(
         }
     }
 
-    /** User explicitly chose [device]: this is the authorisation. */
-    suspend fun connect(device: ReceiverDevice) = mutex.withLock {
-        userDisconnected = false
-        openSession(device, authorised = device)
+    /** User explicitly chose [device]: this is the authorisation and the new preferred output. */
+    suspend fun connect(device: ReceiverDevice) {
+        val gen = newChoice()
+        settings.saveReceiver(device)
+        settings.savePreferredOutput(PreferredOutput.RECEIVER)
+        _savedReceiver.value = settings.savedReceiver()
+        preferReceiver.value = true
+        mutex.withLock { if (gen == choice.get()) openSession(device, authorised = device) }
+        // Explicit choice stands even if the receiver is unavailable right now.
+        if (session == null && gen == choice.get()) startReconnect(gen, immediate = false)
     }
 
-    /** Called on app start: reconnect to the previously authorised receiver if its identity matches. */
+    /**
+     * Called on app load: restores the preferred output. Phone ▸ nothing is contacted. Receiver ▸
+     * connect to it (last IP first, then rediscovery by UDN/serial), retrying while unavailable.
+     */
     suspend fun autoReconnect() {
-        val saved = settings.savedReceiver() ?: return
+        val saved = settings.savedReceiver()
         _savedReceiver.value = saved
-        if (session != null || userDisconnected) return
-        val found = withMulticastLock { runCatching { discovery.discover(saved.host) }.getOrDefault(emptyList()) }
-        val authorised = ReceiverDevice(id = saved.udn ?: "host:${saved.host}", host = saved.host, friendlyName = saved.name,
-            manufacturer = null, modelName = saved.model, udn = saved.udn, serial = saved.serial)
-        val match = found.firstOrNull { ReceiverIdentifier.verify(authorised, it) }
-        if (match == null) {
-            _state.update { it.copy(message = "${saved.name} not available") }
-            return
+        val preferred = settings.preferredOutput() ?: if (saved != null) PreferredOutput.RECEIVER else PreferredOutput.PHONE
+        preferReceiver.value = preferred == PreferredOutput.RECEIVER && saved != null
+        if (!preferReceiver.value || session != null) return
+        startReconnect(choice.get(), immediate = true)
+    }
+
+    /** User explicitly chose this phone: cancels all receiver work; no automatic reconnection. */
+    suspend fun useLocal() {
+        newChoice()
+        settings.savePreferredOutput(PreferredOutput.PHONE)
+        preferReceiver.value = false
+        mutex.withLock {
+            closeSession()
+            controller.switchTransport(localTransport)
+            _state.value = ReceiverState(message = "Playing on this phone")
         }
-        mutex.withLock { if (session == null && !userDisconnected) openSession(match, authorised) }
     }
 
-    suspend fun disconnect() = mutex.withLock {
-        userDisconnected = true
-        closeSession()
-        controller.switchTransport(localTransport)
-        settings.saveReceiver(null)
-        _savedReceiver.value = null
-        _state.value = ReceiverState(message = "Playing on this phone")
+    suspend fun disconnect() = useLocal()
+
+    private fun newChoice(): Long {
+        reconnect.cancel()
+        return choice.incrementAndGet()
     }
 
-    suspend fun useLocal() = disconnect()
+    private fun startReconnect(gen: Long, immediate: Boolean) = reconnect.start(immediate) { attemptPreferred(gen) }
+
+    /** One connection attempt. Returns true when retrying should stop. Restores the control connection only. */
+    private suspend fun attemptPreferred(gen: Long): Boolean {
+        if (gen != choice.get() || !preferReceiver.value || session != null) return true
+        val saved = _savedReceiver.value ?: return true
+        val authorised = saved.toDevice()
+        _state.update { if (it.connection == ConnectionState.CONNECTED) it else it.copy(connection = ConnectionState.CONNECTING, device = authorised, message = null) }
+        val match = withMulticastLock { locate(authorised) { host -> runCatching { discover(host) }.getOrDefault(emptyList()) } }
+        return mutex.withLock {
+            // A newer explicit choice wins over this (possibly delayed) attempt.
+            if (gen != choice.get() || session != null) return@withLock true
+            if (match == null) {
+                _state.value = ReceiverState(connection = ConnectionState.DISCONNECTED, device = authorised, message = "${saved.name} not available")
+                false
+            } else {
+                openSession(match, authorised)
+                session != null
+            }
+        }
+    }
+
+    private fun isOnline(): Boolean =
+        context.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null
 
     /** Hardware volume buttons. Returns a short user message when the guard refuses. */
     suspend fun volumeStep(up: Boolean): String? {
@@ -179,7 +245,7 @@ class ReceiverManager @Inject constructor(
             _state.value = ReceiverState(connection = ConnectionState.FAILED, device = device, message = failure)
             return
         }
-        val s = ReceiverSession(device, guard)
+        val s = ReceiverSession(device, guard, ports)
         try {
             s.open()
         } catch (e: Exception) {
@@ -200,7 +266,7 @@ class ReceiverManager @Inject constructor(
         )
         sessionJob = scope.launch {
             s.events.collect { e ->
-                if (e is SessionEvent.Disconnected) onConnectionLost(device, authorised)
+                if (e is SessionEvent.Disconnected) onConnectionLost(s, device)
             }
         }
         if (s.absoluteVolumeAvailable) {
@@ -225,28 +291,17 @@ class ReceiverManager @Inject constructor(
         return ReceiverIdentifier.verify(authorised, ReceiverIdentifier.fromDescription(device.host, fresh, url))
     }
 
-    private fun onConnectionLost(device: ReceiverDevice, authorised: ReceiverDevice) {
+    private fun onConnectionLost(lost: ReceiverSession, device: ReceiverDevice) {
         scope.launch {
             mutex.withLock {
-                if (session == null) return@withLock
+                if (session !== lost) return@launch
                 closeSession()
                 // Switching stops the dead remote transport and leaves playback paused (never auto-resumed).
                 controller.switchTransport(localTransport)
                 _state.value = ReceiverState(connection = ConnectionState.DISCONNECTED, device = device, message = "Receiver connection lost")
             }
-            // Bounded reconnection with exponential backoff. Restores control only.
-            var backoff = 2_000L
-            repeat(5) {
-                delay(backoff)
-                if (userDisconnected || session != null) return@launch
-                val found = withMulticastLock { runCatching { discovery.discover(device.host) }.getOrDefault(emptyList()) }
-                val match = found.firstOrNull { ReceiverIdentifier.verify(authorised, it) }
-                if (match != null) {
-                    mutex.withLock { if (session == null && !userDisconnected) openSession(match, authorised) }
-                    if (session != null) return@launch
-                }
-                backoff = (backoff * 2).coerceAtMost(30_000)
-            }
+            // Preference is kept; retry with bounded backoff until available or the user chooses otherwise.
+            if (preferReceiver.value) startReconnect(choice.get(), immediate = false)
         }
     }
 
@@ -267,4 +322,57 @@ class ReceiverManager @Inject constructor(
         val lock = wifi?.createMulticastLock("pureplay-ssdp")?.apply { setReferenceCounted(false); acquire() }
         try { return block() } finally { runCatching { lock?.release() } }
     }
+}
+
+private fun SavedReceiver.toDevice() = ReceiverDevice(
+    id = udn ?: "host:$host", host = host, friendlyName = name,
+    manufacturer = null, modelName = model, udn = udn, serial = serial,
+)
+
+/**
+ * Finds the authorised receiver: last known IP first, then (IP changed) full rediscovery matched by
+ * stable identity (UDN, else serial). Never returns a device whose identity does not match.
+ */
+suspend fun locate(authorised: ReceiverDevice, discover: suspend (host: String?) -> List<ReceiverDevice>): ReceiverDevice? =
+    discover(authorised.host).firstOrNull { ReceiverIdentifier.verify(authorised, it) }
+        ?: discover(null).firstOrNull { ReceiverIdentifier.verify(authorised, it) }
+
+/**
+ * Single-flight reconnection with bounded exponential backoff (2, 5, 10, 20, 30 s, then every 30 s).
+ * [kick] (network available) retries immediately and restarts the backoff. While offline it waits
+ * for [kick] instead of polling. [cancel] stops it; [start] while running is ignored.
+ */
+class ReconnectLoop(
+    private val scope: CoroutineScope,
+    private val delaysMs: List<Long> = listOf(2_000, 5_000, 10_000, 20_000, 30_000),
+    private val isOnline: () -> Boolean = { true },
+) {
+    private var job: Job? = null
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+
+    val isActive: Boolean get() = job?.isActive == true
+
+    @Synchronized
+    fun start(immediate: Boolean, attempt: suspend () -> Boolean) {
+        if (isActive) return
+        wake.tryReceive()
+        job = scope.launch {
+            var n = 0
+            suspend fun pause() {
+                val ms = delaysMs[minOf(n++, delaysMs.lastIndex)]
+                if (withTimeoutOrNull(ms) { wake.receive() } != null) n = 0
+            }
+            if (!immediate) pause()
+            while (true) {
+                if (!isOnline()) { wake.receive(); n = 0; continue }
+                if (attempt()) return@launch
+                pause()
+            }
+        }
+    }
+
+    fun kick() { if (isActive) wake.trySend(Unit) }
+
+    @Synchronized
+    fun cancel() { job?.cancel(); job = null }
 }

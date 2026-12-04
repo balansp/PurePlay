@@ -196,7 +196,7 @@ class PlayerScreenTest {
         launch(PlayerUiState(errorMessage = null))
         rule.onNodeWithText("No track").assertIsDisplayed()
         rule.onNodeWithText("Tap the folder icon to add music").assertIsDisplayed()
-        rule.onNodeWithText("This phone").assertIsDisplayed()
+        rule.onNodeWithText("This Phone").assertIsDisplayed()
     }
 
     @Test
@@ -349,5 +349,24 @@ class PlayerScreenTest {
     fun artworkShrinksOnSmallScreensSoAllControlsStayVisible() {
         val (root, artwork) = compactLayoutChecks()
         assertTrue((artwork.right - artwork.left) < root.right - root.left - 32.dp)
+    }
+
+    @Test
+    fun headerShowsPreferredReceiverConnectionStatus() {
+        val name = "Denon AVR-X1800H"
+        fun label(connection: ConnectionState, preferred: String?) = PlayerViewModel.toUi(
+            ControllerState(), ReceiverState(connection = connection, preferredName = preferred),
+        )
+        var ui by mutableStateOf(label(ConnectionState.CONNECTED, name).copy(outputName = name))
+        rule.setContent { PurePlayTheme { PlayerScreen(ui, PlayerActions(), artworkContent = { m -> ArtworkPlaceholder(m) }) } }
+        rule.onNodeWithText(name).assertIsDisplayed()
+        ui = label(ConnectionState.CONNECTING, name)
+        rule.onNodeWithText("$name…").assertIsDisplayed()
+        ui = label(ConnectionState.DISCONNECTED, name)
+        rule.onNodeWithText("$name — ✕").assertIsDisplayed()
+        ui = label(ConnectionState.FAILED, name)
+        rule.onNodeWithText("$name — ✕").assertIsDisplayed()
+        ui = label(ConnectionState.DISCONNECTED, null)
+        rule.onNodeWithText("This Phone").assertIsDisplayed()
     }
 }

@@ -87,6 +87,18 @@ class PlaybackController(
 
     val activeTransport: PlaybackTransport get() = transport
 
+    /**
+     * Returns a reason when starting playback must not happen on the current transport (preferred
+     * receiver unavailable: never fall back to phone audio). Pausing/stopping is never blocked.
+     */
+    @Volatile var playBlocker: (() -> String?)? = null
+
+    private fun blocked(): Boolean {
+        val reason = playBlocker?.invoke() ?: return false
+        _messages.tryEmit(reason)
+        return true
+    }
+
     init {
         bindTransport(initialTransport)
     }
@@ -194,7 +206,7 @@ class PlaybackController(
         if (pb.currentTrack == null) return@op
         if (pb.isPlaying) guarded { transport.pause() }
         else if (!loaded) loadCurrent(playWhenReady = true, startPositionMs = pb.positionMs)
-        else guarded { transport.play() }
+        else if (!blocked()) guarded { transport.play() }
     }
 
     suspend fun pause() = op {
@@ -204,7 +216,7 @@ class PlaybackController(
     suspend fun play() = op {
         val pb = _state.value.playback
         if (pb.currentTrack == null || pb.isPlaying) return@op
-        if (!loaded) loadCurrent(playWhenReady = true, startPositionMs = pb.positionMs) else guarded { transport.play() }
+        if (!loaded) loadCurrent(playWhenReady = true, startPositionMs = pb.positionMs) else if (!blocked()) guarded { transport.play() }
     }
 
     suspend fun next() = op { advance(automatic = false) }
@@ -364,6 +376,7 @@ class PlaybackController(
 
     private suspend fun loadCurrent(playWhenReady: Boolean, startPositionMs: Long) {
         val track = _state.value.queue.firstOrNull { it.id == engine.currentId } ?: return
+        if (playWhenReady && blocked()) { setCurrentWithoutLoading(startPositionMs); return }
         val next = engine.peekNext(_state.value.repeat)
         _state.update { s ->
             // Next target changes together with the current track (not after the receiver load).

@@ -111,8 +111,8 @@ class PlayerViewModel @Inject constructor(
         fun toUi(c: ControllerState, r: ReceiverState): PlayerUiState {
             val pb = c.playback
             val outputName = when (r.connection) {
-                ConnectionState.CONNECTED, ConnectionState.CONNECTING -> r.device?.displayName ?: "Receiver"
-                else -> "This phone"
+                ConnectionState.CONNECTED, ConnectionState.CONNECTING -> r.device?.displayName ?: r.preferredName ?: "Receiver"
+                else -> r.preferredName ?: "This Phone"
             }
             return PlayerUiState(
                 track = pb.currentTrack,
@@ -124,6 +124,7 @@ class PlayerViewModel @Inject constructor(
                 shuffle = c.shuffle,
                 repeat = c.repeat,
                 outputName = outputName,
+                receiverPreferred = r.preferredName != null,
                 connection = r.connection,
                 errorMessage = pb.errorMessage.takeIf { pb.status == PlaybackStatus.ERROR },
                 canPreviousFolder = c.canPreviousFolder,
