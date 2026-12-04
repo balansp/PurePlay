@@ -1,0 +1,216 @@
+package com.pureplay.player.ui
+
+import android.graphics.Bitmap
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.pureplay.player.domain.model.ConnectionState
+import com.pureplay.player.domain.model.RepeatMode
+import com.pureplay.player.domain.model.ShuffleMode
+import com.pureplay.player.domain.playlist.PlaylistRows
+import com.pureplay.player.ui.components.SampleLibrary
+import com.pureplay.player.ui.player.ArtworkPlaceholder
+import com.pureplay.player.ui.player.PlayerActions
+import com.pureplay.player.ui.player.PlayerAndPlaylistSideBySide
+import com.pureplay.player.ui.player.PlayerScreen
+import com.pureplay.player.ui.player.PlayerTags
+import com.pureplay.player.ui.player.PlayerUiState
+import com.pureplay.player.ui.player.PreviewPlayerState
+import com.pureplay.player.ui.theme.PurePlayTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(application = android.app.Application::class, qualifiers = "w411dp-h891dp-xxhdpi")
+class PlayerScreenTest {
+
+    @get:Rule val rule = createComposeRule()
+
+    private val log = mutableListOf<String>()
+
+    /** Stateful harness mirroring what the ViewModel does for the controls under test. */
+    private fun launch(initial: PlayerUiState = PreviewPlayerState.copy(isPlaying = false)) {
+        rule.setContent {
+            var state by remember { mutableStateOf(initial) }
+            var playlist by remember { mutableStateOf(false) }
+            PurePlayTheme {
+                PlayerScreen(
+                    state = state,
+                    actions = PlayerActions(
+                        onPlayPause = { log += "playPause"; state = state.copy(isPlaying = !state.isPlaying) },
+                        onNext = { log += "next" },
+                        onPrevious = { log += "previous" },
+                        onShuffle = { state = state.copy(shuffle = state.shuffle.next()) },
+                        onRepeat = { state = state.copy(repeat = state.repeat.next()) },
+                        onTrackClick = { log += "track:$it" },
+                        onFolders = { log += "folders" },
+                        onDevices = { log += "devices" },
+                        onAudioInfo = { log += "info" },
+                        onSeek = { log += "seek" },
+                    ),
+                    playlistVisible = playlist,
+                    onPlaylistVisibleChange = { playlist = it },
+                    artworkContent = { m -> ArtworkPlaceholder(m) },
+                )
+            }
+        }
+    }
+
+    @Test
+    fun mainPlayerShowsTrackInfoAndReceiver() {
+        launch()
+        rule.onNodeWithText("Pachai Nirame").assertIsDisplayed()
+        rule.onNodeWithText("Alaipayuthey · A. R. Rahman").assertIsDisplayed()
+        rule.onNodeWithText("FLAC · 16-bit / 44.1 kHz").assertIsDisplayed()
+        rule.onNodeWithText("Denon AVR-X1800H").assertIsDisplayed()
+        rule.onNodeWithText("1:30").assertIsDisplayed()
+        rule.onNodeWithText("6:00").assertIsDisplayed()
+        rule.onNodeWithTag(PlayerTags.PLAYLIST).assertDoesNotExist()
+    }
+
+    @Test
+    fun playPauseButtonIsCircular64dpAndToggles() {
+        launch()
+        rule.onNodeWithTag(PlayerTags.PLAY_PAUSE).assertWidthIsEqualTo(64.dp).assertHeightIsEqualTo(64.dp)
+        rule.onNodeWithContentDescription("Play").performClick()
+        rule.onNodeWithContentDescription("Pause").assertIsDisplayed()
+        assertEquals(listOf("playPause"), log)
+    }
+
+    @Test
+    fun swipeUpShowsPlaylistAndSwipeDownRestoresArtwork() {
+        launch()
+        rule.onNodeWithTag(PlayerTags.ARTWORK).performTouchInput { swipeUp() }
+        rule.waitForIdle()
+        rule.onNodeWithTag(PlayerTags.PLAYLIST).assertIsDisplayed()
+        // Stationary elements remain (title shows in both the info area and the playlist row).
+        assertEquals(2, rule.onAllNodesWithText("Pachai Nirame").fetchSemanticsNodes().size)
+        rule.onNodeWithTag(PlayerTags.PLAY_PAUSE).assertIsDisplayed()
+        // Auto-scrolled to the current track's album.
+        rule.onNodeWithText("2000 - Alaipayuthey").assertExists()
+        rule.onNodeWithContentDescription("Current track").assertExists()
+
+        // Downward drag scrolls back to the top, and continuing to pull at the top dismisses.
+        repeat(2) {
+            if (rule.onAllNodesWithTag(PlayerTags.PLAYLIST).fetchSemanticsNodes().isNotEmpty()) {
+                rule.onNodeWithTag(PlayerTags.PLAYLIST).performTouchInput { swipeDown(startY = top + 10f, endY = bottom - 10f) }
+                rule.waitForIdle()
+            }
+        }
+        rule.onNodeWithTag(PlayerTags.PLAYLIST).assertDoesNotExist()
+        rule.onNodeWithTag(PlayerTags.ARTWORK).assertIsDisplayed()
+    }
+
+    @Test
+    fun horizontalSwipesChangeTrackAndShortDragsDoNot() {
+        launch()
+        rule.onNodeWithTag(PlayerTags.ARTWORK).performTouchInput { swipeLeft() }
+        rule.onNodeWithTag(PlayerTags.ARTWORK).performTouchInput { swipeRight() }
+        rule.onNodeWithTag(PlayerTags.ARTWORK).performTouchInput { swipeLeft(startX = centerX, endX = centerX - 20f) }
+        rule.onNodeWithTag(PlayerTags.ARTWORK).performTouchInput { swipe(center, center.copy(x = left + 10f, y = centerY - (centerX - left))) } // diagonal
+        assertEquals(listOf("next", "previous"), log)
+    }
+
+    @Test
+    fun tappingPlaylistTrackStartsIt() {
+        launch()
+        val actions = rule.onNodeWithTag(PlayerTags.ARTWORK).fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        rule.runOnIdle { actions.first { it.label == "Show playlist" }.action() }
+        rule.waitForIdle()
+        rule.onNodeWithText("Kannalane").performClick()
+        assertTrue(log.single().startsWith("track:") && log.single().contains("Kannalane"))
+    }
+
+    @Test
+    fun shuffleCyclesThroughFourModes() {
+        launch()
+        val expected = listOf(ShuffleMode.SHUFFLE_ALL_SONGS, ShuffleMode.SHUFFLE_FOLDERS, ShuffleMode.SHUFFLE_SONGS_WITHIN_FOLDERS, ShuffleMode.SHUFFLE_OFF)
+        rule.onNodeWithTag(PlayerTags.SHUFFLE).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Shuffle off"))
+        expected.forEach { mode ->
+            rule.onNodeWithTag(PlayerTags.SHUFFLE).performClick()
+            rule.onNodeWithTag(PlayerTags.SHUFFLE).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, mode.label))
+        }
+    }
+
+    @Test
+    fun repeatCyclesThroughThreeModes() {
+        launch()
+        listOf(RepeatMode.ALL, RepeatMode.ONE, RepeatMode.OFF).forEach { mode ->
+            rule.onNodeWithTag(PlayerTags.REPEAT).performClick()
+            rule.onNodeWithTag(PlayerTags.REPEAT).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, mode.label))
+        }
+        rule.onNodeWithContentDescription("Repeat: Repeat off").assertExists()
+    }
+
+    @Test
+    fun headerButtonsAndQualityAreActionable() {
+        launch()
+        rule.onNodeWithContentDescription("Browse folders").performClick()
+        rule.onNodeWithTag(PlayerTags.DEVICES).performClick()
+        rule.onNodeWithTag(PlayerTags.QUALITY).performClick()
+        assertEquals(listOf("folders", "devices", "info"), log)
+    }
+
+    @Test
+    fun errorAndEmptyStatesAreShown() {
+        launch(PlayerUiState(errorMessage = null))
+        rule.onNodeWithText("No track").assertIsDisplayed()
+        rule.onNodeWithText("Tap the folder icon to add music").assertIsDisplayed()
+        rule.onNodeWithText("This phone").assertIsDisplayed()
+    }
+
+    @Test
+    fun errorMessageIsVisible() {
+        launch(PreviewPlayerState.copy(errorMessage = "Denon AVR-X1800H does not advertise DSD support over DLNA. PurePlay does not transcode.", connection = ConnectionState.CONNECTED))
+        rule.onNodeWithText("PurePlay does not transcode", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun accessibilityLabelsAndActionsExist() {
+        launch()
+        listOf("Browse folders", "Previous track", "Next track", "Play", "Shuffle: Shuffle off", "Repeat: Repeat off").forEach {
+            rule.onNodeWithContentDescription(it).assertExists()
+        }
+        rule.onNodeWithTag(PlayerTags.ARTWORK).assert(SemanticsMatcher("has gesture alternatives") { node ->
+            node.config.getOrNull(SemanticsActions.CustomActions)?.map { it.label }?.containsAll(listOf("Show playlist", "Next track", "Previous track")) == true
+        })
+        rule.onNodeWithTag(PlayerTags.SEEK_BAR).assert(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+        rule.onNodeWithTag(PlayerTags.SEEK_BAR).performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
+        assertEquals(listOf("seek"), log)
+    }
+}

@@ -91,11 +91,18 @@ class MediaHttpServer(
             try {
                 exec.execute { handle(socket) }
             } catch (_: RejectedExecutionException) {
-                runCatching {
-                    socket.soTimeout = 2_000
-                    socket.getOutputStream().write(simpleResponse(503, "Service Unavailable"))
-                }
-                runCatching { socket.close() }
+                // Over capacity: answer 503 off the accept thread. Draining the request first avoids
+                // a TCP reset that would hide the status from the client.
+                Thread {
+                    runCatching {
+                        socket.soTimeout = 2_000
+                        readRequest(socket.getInputStream().buffered(1024))
+                        socket.getOutputStream().write(simpleResponse(503, "Service Unavailable", "Retry-After: 1\r\n"))
+                        socket.getOutputStream().flush()
+                        socket.shutdownOutput()
+                    }
+                    runCatching { socket.close() }
+                }.apply { isDaemon = true; start() }
             }
         }
     }
@@ -106,10 +113,11 @@ class MediaHttpServer(
             socket.soTimeout = socketTimeoutMs
             socket.tcpNoDelay = true
             val out = BufferedOutputStream(socket.getOutputStream(), BUFFER_SIZE)
+            val request = readRequest(socket.getInputStream().buffered(1024))
             if (!clientFilter(socket.inetAddress)) {
                 out.write(simpleResponse(403, "Forbidden")); out.flush(); return
             }
-            val request = readRequest(socket.getInputStream().buffered(1024)) ?: run {
+            if (request == null) {
                 out.write(simpleResponse(400, "Bad Request")); out.flush(); return
             }
             respond(request, out)
@@ -118,6 +126,7 @@ class MediaHttpServer(
         } catch (_: IOException) {
         } finally {
             activeSockets -= socket
+            runCatching { if (!socket.isClosed) socket.shutdownOutput() }
             runCatching { socket.close() }
         }
     }

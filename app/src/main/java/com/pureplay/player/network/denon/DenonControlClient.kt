@@ -27,6 +27,8 @@ sealed interface DenonStatus {
     data class MasterVolume(val absolute: Double) : DenonStatus
     data class MaxVolume(val absolute: Double) : DenonStatus
     data class Other(val raw: String) : DenonStatus
+    /** Connection closed. Delivered on the same ordered stream so no status line can follow it unnoticed. */
+    data object Disconnected : DenonStatus
 
     companion object {
         /** "MV455" -> 45.5, "MVMAX 80" -> max 80. Anything malformed -> Other. */
@@ -66,9 +68,6 @@ class DenonControlClient(
     private val _status = MutableSharedFlow<DenonStatus>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val status: SharedFlow<DenonStatus> = _status
 
-    private val _disconnected = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    val disconnected: SharedFlow<Unit> = _disconnected
-
     val isConnected: Boolean get() = socket?.isClosed == false
 
     suspend fun connect() = withContext(Dispatchers.IO) {
@@ -95,7 +94,7 @@ class DenonControlClient(
             awaitingVolume?.completeExceptionally(IOException("Denon control connection closed"))
             runCatching { socket?.close() }
             socket = null; output = null
-            _disconnected.tryEmit(Unit)
+            _status.tryEmit(DenonStatus.Disconnected)
         }
     }
 

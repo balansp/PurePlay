@@ -1,0 +1,264 @@
+package com.pureplay.player.domain.playback
+
+import app.cash.turbine.test
+import com.pureplay.player.domain.model.AudioFormat
+import com.pureplay.player.domain.model.PlaybackStatus
+import com.pureplay.player.domain.model.RepeatMode
+import com.pureplay.player.domain.model.ShuffleMode
+import com.pureplay.player.domain.model.TransportKind
+import com.pureplay.player.domain.shuffle.ShuffleEngine
+import com.pureplay.player.testutil.FakePersistence
+import com.pureplay.player.testutil.FakeTransport
+import com.pureplay.player.ui.components.SampleLibrary
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.random.Random
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PlaybackControllerTest {
+
+    private val tracks = SampleLibrary.tracks
+
+    private fun TestScope.controller(
+        persistence: FakePersistence = FakePersistence(),
+        transport: FakeTransport = FakeTransport(),
+    ): Triple<PlaybackController, FakeTransport, FakePersistence> {
+        val c = PlaybackController(backgroundScope, persistence, ShuffleEngine(Random(3)), transport)
+        return Triple(c, transport, persistence)
+    }
+
+    @Test
+    fun `restore resumes last track and position without starting playback`() = runTest(UnconfinedTestDispatcher()) {
+        val p = FakePersistence(tracks, SavedSession(ShuffleMode.SHUFFLE_FOLDERS, RepeatMode.ALL, tracks[4].id, 61_000))
+        val (c, t) = controller(p)
+        c.restore()
+        val s = c.state.value
+        assertEquals(tracks[4], s.playback.currentTrack)
+        assertEquals(61_000L, s.playback.positionMs)
+        assertEquals(PlaybackStatus.PAUSED, s.playback.status)
+        assertEquals(ShuffleMode.SHUFFLE_FOLDERS, s.shuffle)
+        assertEquals(RepeatMode.ALL, s.repeat)
+        assertTrue("no transport command on restore", t.calls.isEmpty())
+        // First play loads at the saved position.
+        c.togglePlayPause()
+        assertEquals(listOf("load:Uyire Uyire@61000:play"), t.calls)
+    }
+
+    @Test
+    fun `restore is idempotent within a process`() = runTest(UnconfinedTestDispatcher()) {
+        val p = FakePersistence(tracks)
+        val (c, _) = controller(p)
+        c.restore()
+        c.playTrack(tracks[2].id)
+        c.restore()
+        assertEquals(tracks[2], c.state.value.playback.currentTrack)
+    }
+
+    @Test
+    fun `play now replaces the queue and starts the first track`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t, p) = controller(FakePersistence(listOf(tracks[8])))
+        c.restore()
+        c.playNow(tracks.take(3) + tracks.take(3)) // duplicates removed
+        assertEquals(3, c.state.value.queue.size)
+        assertEquals(tracks.take(3), p.queue)
+        assertEquals("load:Chinna Chinna Aasai@0:play", t.calls.last())
+        assertEquals(PlaybackStatus.PLAYING, c.state.value.playback.status)
+    }
+
+    @Test
+    fun `add to playlist appends unique tracks without interrupting playback`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = controller()
+        c.restore()
+        c.playNow(tracks.take(3))
+        val callsBefore = t.calls.size
+        c.addToQueue(tracks.take(6))
+        assertEquals(6, c.state.value.queue.size)
+        assertEquals(callsBefore, t.calls.size)
+        assertEquals(tracks[0], c.state.value.playback.currentTrack)
+    }
+
+    @Test
+    fun `adding to an empty queue selects but does not play`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = controller()
+        c.restore()
+        c.addToQueue(tracks.take(2))
+        assertEquals(tracks[0], c.state.value.playback.currentTrack)
+        assertEquals(PlaybackStatus.PAUSED, c.state.value.playback.status)
+        assertTrue(t.calls.isEmpty())
+    }
+
+    @Test
+    fun `completion advances and repeat off stops at the end`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = controller()
+        c.restore()
+        c.playNow(tracks.take(2))
+        t.events_.emit(TransportEvent.Completed)
+        runCurrent()
+        assertEquals(tracks[1], c.state.value.playback.currentTrack)
+        t.events_.emit(TransportEvent.Completed)
+        runCurrent()
+        assertEquals(PlaybackStatus.STOPPED, c.state.value.playback.status)
+        assertEquals("stop", t.calls.last())
+    }
+
+    @Test
+    fun `repeat one replays the same track on completion`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = controller()
+        c.restore()
+        c.playNow(tracks.take(3))
+        c.cycleRepeat(); c.cycleRepeat()
+        assertEquals(RepeatMode.ONE, c.state.value.repeat)
+        t.events_.emit(TransportEvent.Completed)
+        runCurrent()
+        assertEquals(tracks[0], c.state.value.playback.currentTrack)
+        assertEquals("load:Chinna Chinna Aasai@0:play", t.calls.last())
+    }
+
+    @Test
+    fun `repeat all wraps to the first track`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = controller()
+        c.restore()
+        c.playNow(tracks.take(2))
+        c.cycleRepeat()
+        c.next()
+        t.events_.emit(TransportEvent.Completed)
+        runCurrent()
+        assertEquals(tracks[0], c.state.value.playback.currentTrack)
+    }
+
+    @Test
+    fun `previous restarts the track after three seconds and otherwise goes back`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = controller()
+        c.restore()
+        c.playNow(tracks.take(3))
+        c.next()
+        t.events_.emit(TransportEvent.Position(10_000, 360_000))
+        runCurrent()
+        c.previous()
+        assertEquals("seek:0", t.calls.last())
+        assertEquals(tracks[1], c.state.value.playback.currentTrack)
+        t.events_.emit(TransportEvent.Position(1_000, 360_000))
+        runCurrent()
+        c.previous()
+        assertEquals(tracks[0], c.state.value.playback.currentTrack)
+    }
+
+    @Test
+    fun `shuffle and repeat changes persist and emit a toast message`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, _, p) = controller()
+        c.restore()
+        c.playNow(tracks)
+        c.messages.test {
+            assertEquals(ShuffleMode.SHUFFLE_ALL_SONGS, c.cycleShuffle())
+            assertEquals("Shuffle all songs", awaitItem())
+            assertEquals(RepeatMode.ALL, c.cycleRepeat())
+            assertEquals("Repeat all", awaitItem())
+        }
+        assertEquals(ShuffleMode.SHUFFLE_ALL_SONGS, p.session.shuffle)
+        assertEquals(RepeatMode.ALL, p.session.repeat)
+    }
+
+    @Test
+    fun `changing shuffle mode does not interrupt the current song`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = controller()
+        c.restore()
+        c.playNow(tracks)
+        val calls = t.calls.size
+        repeat(4) { c.cycleShuffle() }
+        assertEquals(calls, t.calls.size)
+        assertEquals(tracks[0], c.state.value.playback.currentTrack)
+        // Visible queue (hierarchy) never changes with shuffle.
+        assertEquals(tracks, c.state.value.queue)
+    }
+
+    @Test
+    fun `switching transport stops the old one and never auto-plays`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, local) = controller()
+        c.restore()
+        c.playNow(tracks.take(3))
+        val remote = FakeTransport(TransportKind.DLNA)
+        c.switchTransport(remote)
+        assertTrue(local.calls.containsAll(listOf("stop", "release")))
+        assertTrue(remote.calls.isEmpty())
+        assertEquals(PlaybackStatus.PAUSED, c.state.value.playback.status)
+        assertEquals(TransportKind.DLNA, c.state.value.playback.transport)
+        // Events from the old transport are ignored.
+        local.events_.emit(TransportEvent.Completed)
+        runCurrent()
+        assertEquals(tracks[0], c.state.value.playback.currentTrack)
+    }
+
+    @Test
+    fun `unsupported formats surface an error instead of playing`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = controller(transport = FakeTransport().apply { rejectFormats = setOf(AudioFormat.FLAC.name) })
+        c.restore()
+        c.playNow(tracks.take(1))
+        assertEquals(PlaybackStatus.ERROR, c.state.value.playback.status)
+        assertEquals("FLAC not supported", c.state.value.playback.errorMessage)
+        assertTrue(t.calls.none { it.startsWith("load") })
+    }
+
+    @Test
+    fun `seek is refused when the transport cannot seek`() = runTest(UnconfinedTestDispatcher()) {
+        val heos = FakeTransport(TransportKind.HEOS, canSeek = false)
+        val (c, _) = controller(transport = heos)
+        c.restore()
+        c.playNow(tracks.take(1))
+        c.seekTo(5_000)
+        assertFalse(heos.calls.any { it.startsWith("seek") })
+    }
+
+    @Test
+    fun `removing the current track while playing plays the next one`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = controller()
+        c.restore()
+        c.playNow(tracks.take(3))
+        c.removeTrack(tracks[0].id)
+        assertEquals(2, c.state.value.queue.size)
+        assertEquals(tracks[1], c.state.value.playback.currentTrack)
+        assertEquals("load:Kadhal Rojave@0:play", t.calls.last())
+    }
+
+    @Test
+    fun `removing the last remaining track stops`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, _) = controller()
+        c.restore()
+        c.playNow(tracks.take(1))
+        c.removeTrack(tracks[0].id)
+        assertTrue(c.state.value.queue.isEmpty())
+        assertNull(c.state.value.playback.currentTrack)
+    }
+
+    @Test
+    fun `next and previous while paused move the selection without starting playback`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = controller(FakePersistence(tracks))
+        c.restore()
+        c.next()
+        c.next()
+        c.previous()
+        assertEquals(tracks[1], c.state.value.playback.currentTrack)
+        assertEquals(PlaybackStatus.PAUSED, c.state.value.playback.status)
+        assertTrue(t.calls.isEmpty())
+        c.togglePlayPause()
+        assertEquals(listOf("load:Kadhal Rojave@0:play"), t.calls)
+    }
+
+    @Test
+    fun `transport errors are surfaced`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = controller()
+        c.restore()
+        c.playNow(tracks.take(1))
+        t.events_.emit(TransportEvent.Error("Receiver disconnected"))
+        runCurrent()
+        assertEquals(PlaybackStatus.ERROR, c.state.value.playback.status)
+        assertEquals("Receiver disconnected", c.state.value.playback.errorMessage)
+    }
+}

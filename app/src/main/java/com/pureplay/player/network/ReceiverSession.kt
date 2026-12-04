@@ -87,13 +87,13 @@ class ReceiverSession(
             scope.launch {
                 client.status.collect { st ->
                     when (st) {
-                        is DenonStatus.MasterVolume -> guard.observeVolume(st.absolute)
+                        is DenonStatus.MasterVolume -> if (client.isConnected) guard.observeVolume(st.absolute)
                         is DenonStatus.MaxVolume -> guard.observeMaxVolume(st.absolute)
+                        DenonStatus.Disconnected -> guard.invalidateVolume()
                         is DenonStatus.Other -> Unit
                     }
                 }
             }
-            scope.launch { client.disconnected.collect { guard.invalidateVolume() } }
         }.onFailure { denon?.close(); denon = null }
 
         if (dlna == null && (heos == null || heosPid == null)) {

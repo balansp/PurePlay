@@ -117,17 +117,21 @@ fun PlayerScreen(
         BoxWithConstraints(
             Modifier
                 .fillMaxWidth()
-                .weight(1f),
-            contentAlignment = Alignment.Center,
+                .weight(1f)
+                .padding(top = 4.dp),
+            contentAlignment = Alignment.TopCenter,
         ) {
             val side = minOf(maxWidth, maxHeight)
-            Box(Modifier.size(side).testTag(PlayerTags.ARTWORK_REGION)) {
+            // The playlist uses the whole region (header to title); the artwork is a square anchored under the header.
+            Box(Modifier.fillMaxSize().testTag(PlayerTags.ARTWORK_REGION)) {
                 AnimatedContent(
                     targetState = playlistVisible,
                     transitionSpec = {
                         if (targetState) (slideInVertically(tween(220)) { it / 3 } + fadeIn(tween(220))) togetherWith fadeOut(tween(150))
                         else (slideInVertically(tween(220)) { -it / 3 } + fadeIn(tween(220))) togetherWith fadeOut(tween(150))
                     },
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.TopCenter,
                     label = "artworkOrPlaylist",
                 ) { showPlaylist ->
                     if (showPlaylist) {
@@ -141,7 +145,11 @@ fun PlayerScreen(
                             modifier = Modifier.fillMaxSize().testTag(PlayerTags.PLAYLIST),
                         )
                     } else {
-                        ArtworkArea(state, actions, onShowPlaylist = { onPlaylistVisibleChange(true) }, artworkContent)
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                            Box(Modifier.size(side)) {
+                                ArtworkArea(state, actions, onShowPlaylist = { onPlaylistVisibleChange(true) }, artworkContent)
+                            }
+                        }
                     }
                 }
             }

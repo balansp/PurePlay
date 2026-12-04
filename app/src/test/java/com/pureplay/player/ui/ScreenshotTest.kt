@@ -1,0 +1,41 @@
+package com.pureplay.player.ui
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.pureplay.player.ui.player.PlayerAndPlaylistSideBySide
+import com.pureplay.player.ui.player.PreviewPlayerState
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/**
+ * Renders the main player and playlist side by side (Robolectric native graphics) and writes
+ * docs/screenshots/player_and_playlist.png. Artwork uses the monochrome placeholder because no
+ * copyrighted artwork is bundled.
+ */
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(application = android.app.Application::class, qualifiers = "w782dp-h844dp-xxhdpi")
+class ScreenshotTest {
+
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun playerAndPlaylistSideBySide() {
+        rule.setContent { PlayerAndPlaylistSideBySide(PreviewPlayerState) }
+        rule.waitForIdle()
+        val view = rule.activity.window.decorView
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        rule.runOnIdle { view.draw(Canvas(bitmap)) }
+        val dir = File(System.getProperty("user.dir"), "../docs/screenshots").apply { mkdirs() }
+        File(dir, "player_and_playlist.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        assertTrue(bitmap.width > 0 && bitmap.height > 0)
+    }
+}

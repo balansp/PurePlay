@@ -191,7 +191,8 @@ class PlaybackController(
             if (loaded && transport.canSeek) guarded { transport.seekTo(0) }
             return@withLock
         }
-        loadCurrent(playWhenReady = pb.isPlaying || !loaded, startPositionMs = 0)
+        // Changing track while paused only moves the selection; it never starts playback.
+        if (pb.isPlaying) loadCurrent(playWhenReady = true, startPositionMs = 0) else setCurrentWithoutLoading(0)
     }
 
     suspend fun seekTo(positionMs: Long) = mutex.withLock {
@@ -261,8 +262,8 @@ class PlaybackController(
             if (automatic) stopInternal(resetToStart = true)
             return
         }
-        val wasPlaying = _state.value.playback.isPlaying || automatic
-        loadCurrent(playWhenReady = wasPlaying || !loaded, startPositionMs = 0)
+        if (automatic || _state.value.playback.isPlaying) loadCurrent(playWhenReady = true, startPositionMs = 0)
+        else setCurrentWithoutLoading(0)
     }
 
     private suspend fun stopInternal(resetToStart: Boolean = false) {

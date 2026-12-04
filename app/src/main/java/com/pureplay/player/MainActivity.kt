@@ -14,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -24,6 +25,7 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -67,6 +69,7 @@ class MainActivity : ComponentActivity() {
         setContent { PurePlayTheme { PurePlayRoot(playerViewModel) } }
     }
 
+    @OptIn(UnstableApi::class)
     override fun onStart() {
         super.onStart()
         // Binding a controller creates the MediaSession (notification, lock screen controls).
@@ -84,24 +87,28 @@ class MainActivity : ComponentActivity() {
      * While a receiver session is active, hardware volume keys control the receiver (through the
      * safety guard) instead of phone media volume. Otherwise normal Android behaviour applies.
      */
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val isVolume = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
-        if (isVolume && playerViewModel.receivers.isRemoteActive) {
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                val up = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP
-                lifecycleScope.launch {
-                    val refusal = playerViewModel.receivers.volumeStep(up)
-                    val now = System.currentTimeMillis()
-                    if (refusal != null && now - lastVolumeToast > 2_000) {
-                        lastVolumeToast = now
-                        Toast.makeText(this@MainActivity, refusal, Toast.LENGTH_SHORT).show()
-                    }
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (isVolumeKey(keyCode) && playerViewModel.receivers.isRemoteActive) {
+            val up = keyCode == KeyEvent.KEYCODE_VOLUME_UP
+            lifecycleScope.launch {
+                val refusal = playerViewModel.receivers.volumeStep(up)
+                val now = System.currentTimeMillis()
+                if (refusal != null && now - lastVolumeToast > 2_000) {
+                    lastVolumeToast = now
+                    Toast.makeText(this@MainActivity, refusal, Toast.LENGTH_SHORT).show()
                 }
             }
             return true
         }
-        return super.dispatchKeyEvent(event)
+        return super.onKeyDown(keyCode, event)
     }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (isVolumeKey(keyCode) && playerViewModel.receivers.isRemoteActive) return true
+        return super.onKeyUp(keyCode, event)
+    }
+
+    private fun isVolumeKey(keyCode: Int) = keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
 }
 
 @Composable

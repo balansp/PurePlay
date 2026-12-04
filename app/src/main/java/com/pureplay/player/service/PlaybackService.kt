@@ -3,9 +3,11 @@ package com.pureplay.player.service
 import android.app.PendingIntent
 import android.content.Intent
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.pureplay.player.MainActivity
+import com.pureplay.player.R
 import com.pureplay.player.data.metadata.MetadataExtractor
 import com.pureplay.player.domain.playback.PlaybackController
 import dagger.hilt.android.AndroidEntryPoint
@@ -29,6 +31,9 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val player = SessionPlayer(controller, receivers) { uri -> metadata.embeddedArtwork(uri) }
+        setMediaNotificationProvider(
+            DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_notification) },
+        )
         val intent = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),

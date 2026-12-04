@@ -28,7 +28,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import com.pureplay.player.domain.model.TransportKind
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -74,6 +77,12 @@ class ReceiverManager @Inject constructor(
 
     init {
         scope.launch { guard.volumeFlow.collect { v -> _state.update { it.copy(volume = v) } } }
+        val locks = StreamingLocks(context)
+        scope.launch {
+            controller.state
+                .map { it.playback.transport != TransportKind.LOCAL && it.playback.isPlaying }
+                .collect { locks.update(it) }
+        }
     }
 
     suspend fun refresh(manualHost: String? = null) {
@@ -136,13 +145,14 @@ class ReceiverManager @Inject constructor(
     private suspend fun openSession(device: ReceiverDevice, authorised: ReceiverDevice) {
         closeSession()
         _state.value = ReceiverState(connection = ConnectionState.CONNECTING, device = device)
-        val verified = verifyIdentity(device, authorised)
-        if (!verified) {
-            _state.value = ReceiverState(connection = ConnectionState.FAILED, device = device, message = "Receiver identity could not be verified")
-            return
+        val failure: String? = run {
+            if (!verifyIdentity(device, authorised)) return@run "Receiver identity could not be verified"
+            if (!publisher.start()) return@run "Connect the phone to Wi-Fi to stream to the receiver"
+            null
         }
-        if (!publisher.start()) {
-            _state.value = ReceiverState(connection = ConnectionState.FAILED, device = device, message = "Connect the phone to Wi-Fi to stream to the receiver")
+        if (failure != null) {
+            controller.switchTransport(localTransport)
+            _state.value = ReceiverState(connection = ConnectionState.FAILED, device = device, message = failure)
             return
         }
         val s = ReceiverSession(device, guard)
@@ -150,6 +160,7 @@ class ReceiverManager @Inject constructor(
             s.open()
         } catch (e: Exception) {
             publisher.stop()
+            controller.switchTransport(localTransport)
             _state.value = ReceiverState(connection = ConnectionState.FAILED, device = device, message = e.message ?: "Connection failed")
             return
         }
@@ -181,7 +192,7 @@ class ReceiverManager @Inject constructor(
             mutex.withLock {
                 if (session == null) return@withLock
                 closeSession()
-                controller.pause()
+                // Switching stops the dead remote transport and leaves playback paused (never auto-resumed).
                 controller.switchTransport(localTransport)
                 _state.value = ReceiverState(connection = ConnectionState.DISCONNECTED, device = device, message = "Receiver connection lost")
             }
