@@ -59,8 +59,13 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             isReturnDefaultValues = true
-            // MockK's inline agent attaches in-process (external attach is unreliable in long runs).
-            all { it.jvmArgs("-Djdk.attach.allowAttachSelf=true", "-XX:+EnableDynamicAgentLoading") }
+            // Load MockK's Byte Buddy agent at JVM start instead of attaching at runtime (runtime
+            // attach times out when the test JVM is busy, e.g. during screenshot tests).
+            all { test ->
+                val agent = configurations.getByName("debugUnitTestRuntimeClasspath")
+                    .filter { it.name.startsWith("byte-buddy-agent") }
+                test.jvmArgumentProviders += CommandLineArgumentProvider { listOf("-javaagent:${agent.singleFile}", "-Xshare:off") }
+            }
         }
     }
 

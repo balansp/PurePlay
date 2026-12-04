@@ -117,26 +117,29 @@ fun PlayerScreen(
             .padding(horizontal = 16.dp),
     ) {
         Header(state, actions)
-        // Compact layout: the artwork takes the largest square that fits (width-limited on tall
-        // screens, shrinking on short ones so every control stays visible). fill = false means
-        // unused height is not inserted between artwork and title; it remains below the controls.
+        // Three sections: fixed header, flexible artwork region, bottom-anchored info/seek/controls.
+        // The region takes all remaining height; the largest square that fits is centred in it by
+        // weighted spacers. Short screens lose the spacers first, then artwork size.
         BoxWithConstraints(
             Modifier
                 .fillMaxWidth()
-                .weight(1f, fill = false)
-                .padding(top = 8.dp),
-            contentAlignment = Alignment.TopCenter,
+                .weight(1f)
+                .padding(top = 8.dp)
+                .testTag(PlayerTags.ARTWORK_REGION),
+            contentAlignment = Alignment.Center,
         ) {
             val side = minOf(maxWidth, maxHeight)
-            Box(Modifier.fillMaxWidth().height(side).testTag(PlayerTags.ARTWORK_REGION), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Spacer(Modifier.weight(1f))
                 Box(Modifier.size(side)) {
                     ArtworkArea(state, actions, artworkContent)
                 }
+                Spacer(Modifier.weight(1f))
             }
             // Drawn above the artwork without affecting layout; aligned to the artwork's right edge.
             Box(
                 Modifier
-                    .align(Alignment.TopCenter)
+                    .align(Alignment.Center)
                     .size(side),
                 contentAlignment = Alignment.CenterEnd,
             ) {
@@ -146,7 +149,8 @@ fun PlayerScreen(
         TrackInfo(state, actions)
         SeekBar(state, actions.onSeek)
         Controls(state, actions)
-        Spacer(Modifier.height(12.dp))
+        // 24 dp above the navigation inset (already applied once by safeDrawingPadding).
+        Spacer(Modifier.height(24.dp))
     }
 }
 

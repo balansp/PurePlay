@@ -324,10 +324,15 @@ class PlayerScreenTest {
         val title = rule.onNodeWithText("Pachai Nirame").getUnclippedBoundsInRoot()
         val quality = rule.onNodeWithTag(PlayerTags.QUALITY).getUnclippedBoundsInRoot()
         val seek = rule.onNodeWithTag(PlayerTags.SEEK_BAR).getUnclippedBoundsInRoot()
-        // Header (48) + 2 + sound mode (20) + 8 dp gap above the artwork (folder button is 40 dp, centred).
-        assertEquals(48f + 2f + 20f + 8f, (artwork.top - (folders.top - 4.dp)).value, 0.6f)
+        val region = rule.onNodeWithTag(PlayerTags.ARTWORK_REGION).getUnclippedBoundsInRoot()
+        // Region starts 8 dp under header (48) + 2 + sound mode (20); folder button is 40 dp, centred.
+        assertEquals(48f + 2f + 20f + 8f, (region.top - (folders.top - 4.dp)).value, 0.6f)
         assertEquals((artwork.right - artwork.left).value, (artwork.bottom - artwork.top).value, 0.6f) // square
-        assertEquals(24f, (title.top - artwork.bottom).value, 0.6f)
+        // Artwork centred in its region; the bottom group follows the region directly (24 dp to the title).
+        assertEquals((artwork.top - region.top).value, (region.bottom - artwork.bottom).value, 0.6f)
+        assertEquals(24f, (title.top - region.bottom).value, 0.6f)
+        // Controls anchored: 24 dp above the bottom inset (64 dp button centred in the 72 dp row).
+        assertEquals(28f, (root.bottom - rule.onNodeWithTag(PlayerTags.PLAY_PAUSE).getUnclippedBoundsInRoot().bottom).value, 0.6f)
         // Visible seek track (4 dp, centred in the 48 dp touch node) is 24 dp below the quality text.
         assertEquals(24f, ((seek.top + seek.bottom) / 2 - 2.dp - (quality.bottom - 2.dp)).value, 0.6f)
         for (tag in listOf(PlayerTags.SHUFFLE, PlayerTags.PREVIOUS, PlayerTags.PLAY_PAUSE, PlayerTags.NEXT, PlayerTags.REPEAT, PlayerTags.SEEK_BAR)) {
@@ -342,6 +347,20 @@ class PlayerScreenTest {
     fun compactSpacingWithWidthLimitedArtworkOnATallPhone() {
         val (root, artwork) = compactLayoutChecks()
         assertEquals((root.right - root.left - 32.dp).value, (artwork.right - artwork.left).value, 0.6f) // grows to full width
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h731dp-xxhdpi")
+    fun mediumPhoneCentresFullWidthArtworkAndAnchorsControls() {
+        val (root, artwork) = compactLayoutChecks()
+        assertEquals((root.right - root.left - 32.dp).value, (artwork.right - artwork.left).value, 0.6f)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h600dp-land-mdpi")
+    fun landscapeTabletKeepsSquareArtworkAndAllControls() {
+        val (root, artwork) = compactLayoutChecks()
+        assertTrue((artwork.right - artwork.left) < root.right - root.left - 32.dp)
     }
 
     @Test

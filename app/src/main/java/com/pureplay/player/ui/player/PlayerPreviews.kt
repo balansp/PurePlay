@@ -127,3 +127,11 @@ private fun PlayerAndPlaylistPreview() = PlayerAndPlaylistSideBySide()
 private fun EmptyPlayerPreview() = PurePlayTheme {
     Box(Modifier.fillMaxSize()) { PlayerScreen(PlayerUiState(), PlayerActions()) }
 }
+
+@Preview(name = "Player · small 360×640", widthDp = 360, heightDp = 640, showBackground = true, backgroundColor = 0xFF101010)
+@Preview(name = "Player · tall 412×915", widthDp = 412, heightDp = 915, showBackground = true, backgroundColor = 0xFF101010)
+@Preview(name = "Player · local playback", widthDp = 390, heightDp = 844, showBackground = true, backgroundColor = 0xFF101010)
+@Composable
+private fun PlayerSizesPreview() = PurePlayTheme {
+    PlayerScreen(PreviewPlayerState, PlayerActions(), artworkContent = { m -> ArtworkPlaceholder(m) })
+}

@@ -34,11 +34,12 @@ Top to bottom, edge-to-edge with system-inset padding (`safeDrawingPadding`):
    grey otherwise. Output status: `Denon AVR-X1800H` (connected), `Denon AVR-X1800H…`
    (connecting/reconnecting), `Denon AVR-X1800H — ✕` in `#777777` (preferred but unavailable),
    `This Phone` (phone preferred).
-   **Vertical rhythm (compact, top-anchored):** 8 dp header → artwork, 24 dp artwork → title,
-   4 dp between title / album / quality, 24 dp quality → visible seek track. The artwork is the
-   largest square that fits (`weight(1f, fill = false)`): full width on tall phones, smaller on short
-   screens so all controls stay visible. Unused height stays below the controls instead of being
-   inserted between components.
+   **Vertical structure (three sections):** fixed header · flexible artwork region · bottom-anchored
+   group (track info, seek bar, controls) ending 24 dp above the navigation inset (insets applied
+   once via `safeDrawingPadding`). The artwork region takes all remaining height (8 dp below the
+   header); the largest square that fits is centred in it with weighted spacers. On short screens
+   the spacers shrink first, then the artwork. Inside the group: 24 dp region → title, 4 dp between
+   title / album / quality, 24 dp quality → visible seek track.
 2. **Artwork region** — square artwork anchored under the header,
    `ContentScale.Fit` (original aspect ratio preserved), embedded art via Coil, monochrome note
    placeholder otherwise. Artwork is always shown; the playlist is a separate screen.
