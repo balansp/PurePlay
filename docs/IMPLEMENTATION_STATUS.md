@@ -14,7 +14,7 @@ physical device was available; no real receiver was contacted.
 | `assembleDebug` | ✅ `app-debug.apk` — 41.6 MB (debuggable, unminified) |
 | `assembleRelease` | ✅ `app-release-unsigned.apk` — 4.36 MB (R8 + resource shrinking), measured |
 | `lintDebug` | ✅ 0 errors; remaining warnings are newer-dependency notices, KTX suggestions, the intentionally exported Media3 service, and cleartext traffic (required for LAN UPnP) |
-| `testDebugUnitTest` | ✅ 199 tests, 0 failures |
+| `testDebugUnitTest` | ✅ 208 tests, 0 failures |
 | Release on device | ⚠️ Not run — R8 keep rules rely on library consumer rules (Hilt, Room, Media3) and must be smoke-tested |
 
 ## Phases
@@ -45,6 +45,7 @@ physical device was available; no real receiver was contacted.
 | Receiver artwork: `/artwork/<token>.jpg` (≤500 px JPEG) + DIDL `upnp:albumArtURI` (DLNA only) | Tested (HTTP, DIDL, guard, simulated renderer); display on AVR unverified |
 | Hierarchical playlist, current-track highlight + indicator, auto-scroll, tap, remove | Tested |
 | Folder browser: navigation, counts, search, multi/recursive select, Add/Play now | Tested with in-memory tree; SAF provider untested on device |
+| File Explorer: clickable breadcrumbs, tri-state Select all, Play all (Shuffle Off), Shuffle & play (Shuffle All Songs) | Tested with in-memory tree (Robolectric); not verified on a device |
 | Persistable SAF grants, SD cards, last location | Built, untested on device |
 | Natural ordering, depth-first traversal, de-duplication | Tested |
 | Queue persistence (Room), modes/position (DataStore), restore without autoplay | Tested (Room via Robolectric; DataStore built) |

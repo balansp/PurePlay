@@ -96,7 +96,17 @@ Each change shows a short toast with the mode name and is persisted.
 ## Folder browser (full screen)
 
 * Top bar: back (up one level / close), current folder name, search toggle (filters current folder).
-* Breadcrumb under the bar when nested.
+* Breadcrumb under the bar when nested: every parent segment is clickable (grey #CCCCCC), the current
+  folder is white, small chevron separators, horizontally scrollable (auto-scrolls to the end).
+  Navigating (breadcrumb, folder tap or back) clears the selection.
+* Action toolbar under the breadcrumb (#101010 background, #333333 dividers): tri-state **Select all**
+  checkbox (label becomes "N selected"), **▶ Play all** and **Shuffle & play** buttons (#242424, 8 dp
+  radius, 16 dp icons, 12 sp text, 48 dp touch height, #777777 when disabled).
+  * No selection ▸ everything in the current folder (recursive); selection ▸ only the selected items
+    (folders recursive, duplicates removed, natural order).
+  * Play all replaces the playlist with Shuffle Off; Shuffle & play uses Shuffle All Songs. Both
+    start at the first track of the resulting sequence, return to the player and never touch volume.
+    Repeated taps while starting are ignored; empty/unreadable folders show "No playable audio files here".
 * Roots list = folders the user granted via the Android folder picker; **Add music folder** row.
 * Rows: checkbox, folder or note icon, name; folders show "N folders · M songs" (immediate children).
 * Tap folder name ▸ navigate; checkbox ▸ select (folders are recursive); tap file ▸ select.

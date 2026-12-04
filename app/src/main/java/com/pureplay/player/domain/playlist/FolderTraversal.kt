@@ -33,7 +33,9 @@ object FolderTraversal {
 
     private suspend fun visit(dir: FileNode, path: List<String>, out: MutableList<FoundAudioFile>) {
         currentCoroutineContext().ensureActive()
-        val (dirs, files) = sortChildren(dir.children())
+        // An unreadable directory (revoked grant, removed SD card) contributes nothing instead of failing the scan.
+        val children = try { dir.children() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        val (dirs, files) = sortChildren(children)
         files.forEach { out += FoundAudioFile(it, path) }
         dirs.forEach { visit(it, path + it.name, out) }
     }

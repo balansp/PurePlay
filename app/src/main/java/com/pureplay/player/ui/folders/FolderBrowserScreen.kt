@@ -2,6 +2,12 @@ package com.pureplay.player.ui.folders
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.foundation.selection.triStateToggleable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +63,10 @@ data class FolderBrowserActions(
     val onPlayNow: () -> Unit = {},
     val onRequestCounts: (BrowserEntry) -> Unit = {},
     val onClearSelection: () -> Unit = {},
+    val onBreadcrumb: (Int) -> Unit = {},
+    val onToggleAll: () -> Unit = {},
+    val onPlayAll: () -> Unit = {},
+    val onShufflePlay: () -> Unit = {},
 )
 
 @Composable
@@ -95,14 +105,12 @@ fun FolderBrowserScreen(state: FolderBrowserUiState, actions: FolderBrowserActio
                 Icon(if (searching) PureIcons.Close else PureIcons.Search, contentDescription = if (searching) "Close search" else "Search", tint = PureColors.Active)
             }
         }
-        if (state.breadcrumb.size > 1) {
-            Text(
-                state.breadcrumb.joinToString(" / "),
-                color = PureColors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-            )
-        }
+        if (!state.atRoots && state.breadcrumb.isNotEmpty()) Breadcrumb(state.breadcrumb, actions.onBreadcrumb)
         HorizontalDivider(color = PureColors.Divider)
+        if (!state.atRoots || state.folders.isNotEmpty()) { // empty folder: shown, buttons disabled
+            ActionToolbar(state, actions)
+            HorizontalDivider(color = PureColors.Divider)
+        }
 
         Box(Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize().testTag("browser_list")) {
@@ -182,6 +190,89 @@ fun FolderBrowserScreen(state: FolderBrowserUiState, actions: FolderBrowserActio
     }
 }
 
+/** "Music › Tamil › A. R. Rahman": parents are grey and tappable, the current folder is white. */
+@Composable
+private fun Breadcrumb(segments: List<String>, onClick: (Int) -> Unit) {
+    val scroll = rememberScrollState()
+    LaunchedEffect(segments) { scroll.scrollTo(scroll.maxValue) } // keep the current folder visible
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(scroll).padding(horizontal = 8.dp).testTag("breadcrumb"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        segments.forEachIndexed { i, name ->
+            val current = i == segments.lastIndex
+            if (i > 0) Icon(PureIcons.ChevronRight, contentDescription = null, tint = PureColors.Disabled, modifier = Modifier.size(14.dp))
+            Box(
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .then(if (current) Modifier else Modifier.clickable(onClickLabel = "Go to $name") { onClick(i) })
+                    .padding(horizontal = 8.dp)
+                    .semantics(mergeDescendants = true) {}
+                    .testTag("crumb:$i"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(name, color = if (current) PureColors.TextPrimary else PureColors.TextSecondary, fontSize = 14.sp, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** [tri-state Select all] … [▶ Play all] [⤮ Shuffle & play] — one row, fits 320 dp screens. */
+@Composable
+private fun ActionToolbar(state: FolderBrowserUiState, actions: FolderBrowserActions) {
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val tri = state.selectAllState
+        Row(
+            Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .triStateToggleable(state = tri, onClick = actions.onToggleAll, role = Role.Checkbox)
+                .padding(horizontal = 8.dp)
+                .testTag("select_all"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                when (tri) {
+                    ToggleableState.On -> PureIcons.CheckboxChecked
+                    ToggleableState.Indeterminate -> PureIcons.CheckboxPartial
+                    ToggleableState.Off -> PureIcons.CheckboxEmpty
+                },
+                contentDescription = null,
+                tint = if (tri == ToggleableState.Off) PureColors.TextSecondary else PureColors.Active,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                if (state.selectionCount > 0) "${state.selectionCount} selected" else "Select all",
+                color = PureColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("select_all_label"),
+            )
+        }
+        ToolbarButton(PureIcons.Play, "Play all", state.canPlay, actions.onPlayAll, "play_all")
+        Spacer(Modifier.width(6.dp))
+        ToolbarButton(PureIcons.ShuffleAll, "Shuffle & play", state.canPlay, actions.onShufflePlay, "shuffle_play")
+    }
+}
+
+@Composable
+private fun ToolbarButton(icon: ImageVector, text: String, enabled: Boolean, onClick: () -> Unit, tag: String) {
+    val tint = if (enabled) PureColors.Active else PureColors.Disabled
+    // 48 dp touch target around a compact 36 dp visible button.
+    Box(
+        Modifier.heightIn(min = 48.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick).testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier.clip(RoundedCornerShape(8.dp)).background(PureColors.Surface).padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(text, color = tint, fontSize = 12.sp, maxLines = 1)
+        }
+    }
+}
+
 @Composable
 private fun ActionButton(text: String, filled: Boolean, enabled: Boolean, onClick: () -> Unit, tag: String) {
     Box(
@@ -244,3 +335,35 @@ fun countLabel(c: FolderCounts): String = listOfNotNull(
     c.folders.takeIf { it > 0 }?.let { "$it folder${if (it == 1) "" else "s"}" },
     c.songs.takeIf { it > 0 }?.let { "$it song${if (it == 1) "" else "s"}" },
 ).joinToString(" · ")
+
+// ---- Preview: Music › Tamil › A. R. Rahman (folder names only; no audio is bundled) ----
+
+private class PreviewFolder(override val name: String, override val isDirectory: Boolean = true) : com.pureplay.player.domain.playlist.FileNode {
+    override val uri: String = "preview://$name"
+    override val sizeBytes: Long? = null
+    override suspend fun children(): List<com.pureplay.player.domain.playlist.FileNode> = emptyList()
+}
+
+val RahmanBrowserPreviewState: FolderBrowserUiState = run {
+    val albums = listOf("1992 - Roja" to 3, "1993 - Gentleman" to 2, "1995 - Bombay" to 2, "1999 - Mudhalvan" to 2, "2000 - Alaipayuthey" to 3)
+    val path = listOf("Music", "Tamil", "A. R. Rahman")
+    FolderBrowserUiState(
+        atRoots = false,
+        breadcrumb = path,
+        folders = albums.map { (n, _) -> BrowserEntry(PreviewFolder(n), path + n) },
+        counts = albums.associate { (n, c) -> "preview://$n" to FolderCounts(0, c) },
+    )
+}
+
+@androidx.compose.ui.tooling.preview.Preview(name = "File Explorer", widthDp = 384, heightDp = 700, showBackground = true, backgroundColor = 0xFF101010)
+@Composable
+private fun FolderBrowserPreview() = com.pureplay.player.ui.theme.PurePlayTheme {
+    FolderBrowserScreen(RahmanBrowserPreviewState, FolderBrowserActions())
+}
+
+@androidx.compose.ui.tooling.preview.Preview(name = "File Explorer – partial selection, 320 dp", widthDp = 320, heightDp = 560, showBackground = true, backgroundColor = 0xFF101010)
+@Composable
+private fun FolderBrowserPartialPreview() = com.pureplay.player.ui.theme.PurePlayTheme {
+    val s = RahmanBrowserPreviewState
+    FolderBrowserScreen(s.copy(selected = s.folders.take(2).associate { it.node.uri to com.pureplay.player.domain.playlist.BrowserSelection(it.node, it.path) }), FolderBrowserActions())
+}

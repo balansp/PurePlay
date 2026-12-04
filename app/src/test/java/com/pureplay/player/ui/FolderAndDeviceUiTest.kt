@@ -2,6 +2,15 @@ package com.pureplay.player.ui
 
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
+import org.junit.Assert.assertTrue
+import com.pureplay.player.domain.model.ShuffleMode
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -42,7 +51,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
 /** Library backed by an in-memory tree (no SAF). */
-class FakeLibrary(private val root: FakeNode = FakeNode.rahmanLibrary()) : LibrarySource {
+class FakeLibrary(private val root: com.pureplay.player.domain.playlist.FileNode = FakeNode.rahmanLibrary()) : LibrarySource {
     var saved: List<String> = emptyList()
     override suspend fun roots(): List<FileNode> = listOf(root)
     override suspend fun list(dir: FileNode) = FolderTraversal.sortChildren(dir.children())
@@ -68,20 +77,23 @@ class FolderAndDeviceUiTest {
 
     @get:Rule val rule = createComposeRule()
 
-    private fun browser(): Pair<FolderBrowserViewModel, PlaybackController> {
-        val controller = PlaybackController(CoroutineScope(SupervisorJob() + Dispatchers.Main), FakePersistence(), initialTransport = FakeTransport())
+    private val transport = FakeTransport()
+    private var closed = 0
+
+    private fun browser(lib: FakeLibrary = FakeLibrary()): Pair<FolderBrowserViewModel, PlaybackController> {
+        val controller = PlaybackController(CoroutineScope(SupervisorJob() + Dispatchers.Main), FakePersistence(), initialTransport = transport)
         runBlocking { controller.restore() }
-        val lib = FakeLibrary()
         val vm = FolderBrowserViewModel(lib, controller)
-        var closed = false
         rule.setContent {
             val s by vm.state.collectAsStateWithLifecycle()
             PurePlayTheme {
                 FolderBrowserScreen(s, FolderBrowserActions(
-                    onBack = { if (!vm.up()) closed = true },
+                    onBack = { if (!vm.up()) closed++ },
                     onOpen = vm::open, onToggle = vm::toggle, onQuery = vm::setQuery,
                     onAddToPlaylist = { vm.commit(false) {} }, onPlayNow = { vm.commit(true) {} },
                     onRequestCounts = vm::requestCounts, onClearSelection = vm::clearSelection,
+                    onBreadcrumb = vm::navigateTo, onToggleAll = vm::toggleAll,
+                    onPlayAll = { vm.playAll(false) { closed++ } }, onShufflePlay = { vm.playAll(true) { closed++ } },
                 ))
             }
         }
@@ -98,7 +110,7 @@ class FolderAndDeviceUiTest {
         rule.onNodeWithText("A.R. Rahman").performClick()
         rule.onNodeWithText("1992 - Roja").assertIsDisplayed()
         assertEquals(3, rule.onAllNodesWithText("3 songs").fetchSemanticsNodes().size)
-        rule.onNodeWithText("Music / A.R. Rahman").assertIsDisplayed()
+        rule.onNodeWithTag("crumb:0").assertTextEquals("Music"); rule.onNodeWithTag("crumb:1").assertTextEquals("A.R. Rahman")
         rule.onNodeWithText("1995 - Bombay").performClick()
         rule.onNodeWithText("01 Kannalane.flac").assertIsDisplayed()
         rule.onNodeWithText("cover.jpg").assertDoesNotExist()
@@ -111,10 +123,9 @@ class FolderAndDeviceUiTest {
         val (_, controller) = browser()
         rule.onNodeWithText("Music").performClick()
         rule.onNodeWithTag("select:A.R. Rahman").performClick()
-        rule.onNodeWithText("A.R. Rahman").performClick()
-        // Also select a child album: must not create duplicates.
-        rule.onNodeWithTag("select:1995 - Bombay").performClick()
-        rule.onNodeWithText("2 selected").assertIsDisplayed()
+        // Selection is per directory now (navigation clears it); parent+child de-duplication is
+        // covered by SelectionResolver tests.
+        rule.onNodeWithTag("select_all_label", useUnmergedTree = true).assertTextEquals("1 selected")
         rule.onNodeWithTag("play_now").performClick()
         rule.waitUntil(5_000) { controller.state.value.queue.size == 9 }
         assertEquals(
@@ -184,5 +195,134 @@ class FolderAndDeviceUiTest {
         rule.onNodeWithTag("manual_ip").performTextInput("192.168.1.50")
         rule.onNodeWithTag("manual_find").performClick()
         assertEquals(listOf("192.168.1.50"), picked)
+    }
+
+    // ---- Breadcrumbs, select all, Play all / Shuffle & play ----
+
+    private val nine = listOf("Chinna Chinna Aasai", "Kadhal Rojave", "Pudhu Vellai Mazhai", "Kannalane", "Uyire Uyire",
+        "Andha Arabic Kadaloram", "Pachai Nirame", "Snehithane", "Yaro Yarodi")
+
+    private fun toArtist() { rule.onNodeWithText("Music").performClick(); rule.onNodeWithText("A.R. Rahman").performClick() }
+    private fun selectAll() = rule.onNodeWithTag("select_all")
+    private fun tri(state: ToggleableState) = SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, state)
+
+    @Test
+    fun breadcrumbNavigatesToEveryParentAndClearsSelection() {
+        browser()
+        toArtist()
+        rule.onNodeWithText("1995 - Bombay").performClick()
+        rule.onNodeWithTag("select:01 Kannalane.flac").performClick()
+        rule.onNodeWithTag("crumb:1").performClick() // A.R. Rahman
+        rule.onNodeWithText("1992 - Roja").assertIsDisplayed()
+        selectAll().assert(tri(ToggleableState.Off))
+        rule.onNodeWithTag("crumb:0").performClick() // Music
+        rule.onNodeWithText("A.R. Rahman").assertIsDisplayed()
+        rule.onNodeWithTag("crumb:0").assertHasNoClickAction() // current folder is not a link
+        rule.onNodeWithTag("browser_back").performClick()   // existing back behaviour: up to roots
+        rule.onNodeWithText("Add music folder").assertIsDisplayed()
+    }
+
+    @Test
+    fun deeplyNestedBreadcrumbScrollsAndJumpsToTheTop() {
+        var deep = FakeNode.dir("L9", FakeNode.file("01 song.flac"))
+        for (n in 8 downTo 1) deep = FakeNode.dir("Level $n with a fairly long folder name", deep)
+        browser(FakeLibrary(FakeNode.dir("Music", deep)))
+        rule.onNodeWithText("Music").performClick()
+        for (n in 1..8) rule.onNodeWithText("Level $n with a fairly long folder name").performClick()
+        rule.onNodeWithText("L9").performClick()
+        rule.onNodeWithTag("breadcrumb").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
+        rule.onNodeWithTag("crumb:9").assertIsDisplayed() // current folder scrolled into view
+        rule.onNodeWithTag("crumb:0").performScrollTo().performClick()
+        rule.onNodeWithText("Level 1 with a fairly long folder name").assertIsDisplayed()
+    }
+
+    @Test
+    fun selectAllDeselectAllAndPartialState() {
+        browser()
+        toArtist()
+        selectAll().assert(tri(ToggleableState.Off))
+        rule.onNodeWithTag("select:1995 - Bombay").performClick()
+        selectAll().assert(tri(ToggleableState.Indeterminate))
+        rule.onNodeWithTag("select_all_label", useUnmergedTree = true).assertTextEquals("1 selected")
+        selectAll().performClick()
+        selectAll().assert(tri(ToggleableState.On))
+        rule.onNodeWithTag("select_all_label", useUnmergedTree = true).assertTextEquals("3 selected")
+        rule.onNodeWithTag("select:1992 - Roja").performClick() // individual change syncs the checkbox
+        selectAll().assert(tri(ToggleableState.Indeterminate))
+        selectAll().performClick(); selectAll().performClick()
+        selectAll().assert(tri(ToggleableState.Off))
+        rule.onNodeWithTag("select_all_label", useUnmergedTree = true).assertTextEquals("Select all")
+    }
+
+    @Test
+    fun playAllWithoutSelectionPlaysEverythingInOrderWithShuffleOff() {
+        val (_, c) = browser()
+        runBlocking { c.cycleShuffle() } // start from a shuffle mode to prove it is switched off
+        toArtist()
+        rule.onNodeWithTag("play_all").performClick()
+        rule.waitUntil(5_000) { closed == 1 }
+        assertEquals(nine, c.state.value.queue.map { it.title })
+        assertEquals(ShuffleMode.SHUFFLE_OFF, c.state.value.shuffle)
+        assertEquals("Chinna Chinna Aasai", c.state.value.playback.currentTrack?.title)
+    }
+
+    @Test
+    fun shufflePlayWithSelectionPlaysOnlySelectedFoldersShuffled() {
+        val (_, c) = browser()
+        toArtist()
+        rule.onNodeWithTag("select:1992 - Roja").performClick()
+        rule.onNodeWithTag("select:2000 - Alaipayuthey").performClick()
+        rule.onNodeWithTag("shuffle_play").performClick()
+        rule.waitUntil(5_000) { closed == 1 }
+        val queue = c.state.value.queue.map { it.title }
+        assertEquals(nine.take(3) + nine.takeLast(3), queue) // visible hierarchy kept, no Bombay, no duplicates
+        assertEquals(ShuffleMode.SHUFFLE_ALL_SONGS, c.state.value.shuffle)
+        assertTrue(c.state.value.playback.currentTrack!!.title in queue)
+        assertEquals(1, transport.calls.count { it.startsWith("load:") })
+    }
+
+    @Test
+    fun selectedFilesOnlyAndRapidPressesStartPlaybackOnce() {
+        val (_, c) = browser()
+        toArtist()
+        rule.onNodeWithText("1995 - Bombay").performClick()
+        rule.onNodeWithTag("select:03 Andha Arabic Kadaloram.flac").performClick()
+        rule.onNodeWithTag("select:01 Kannalane.flac").performClick()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithTag("play_all").performClick()
+        rule.onNodeWithTag("play_all").performClick()
+        rule.onNodeWithTag("shuffle_play").performClick()
+        rule.mainClock.autoAdvance = true
+        rule.waitUntil(5_000) { closed >= 1 }
+        rule.waitForIdle()
+        assertEquals(1, closed)
+        assertEquals(listOf("Kannalane", "Andha Arabic Kadaloram"), c.state.value.queue.map { it.title })
+        assertEquals(1, transport.calls.count { it.startsWith("load:") })
+    }
+
+    @Test
+    fun emptyAndInaccessibleFoldersAreHandled() {
+        val broken = object : com.pureplay.player.domain.playlist.FileNode {
+            override val name = "Revoked"; override val uri = "fake:/Music/Revoked"; override val isDirectory = true; override val sizeBytes: Long? = null
+            override suspend fun children(): List<com.pureplay.player.domain.playlist.FileNode> = throw SecurityException("permission revoked")
+        }
+        val root = object : com.pureplay.player.domain.playlist.FileNode {
+            private val inner = FakeNode.dir("Music", FakeNode.dir("Empty", FakeNode.file("notes.txt")), FakeNode.dir("Roja", FakeNode.file("01 a.flac")))
+            override val name = "Music"; override val uri = inner.uri; override val isDirectory = true; override val sizeBytes: Long? = null
+            override suspend fun children() = inner.children() + broken
+        }
+        val (_, c) = browser(FakeLibrary(root))
+        rule.onNodeWithText("Music").performClick()
+        rule.onNodeWithText("Empty").performClick()
+        rule.onNodeWithTag("play_all").assertIsNotEnabled()
+        rule.onNodeWithTag("shuffle_play").assertIsNotEnabled()
+        rule.onNodeWithTag("crumb:0").performClick()
+        rule.onNodeWithTag("select:Empty").performClick()
+        rule.onNodeWithTag("play_all").performClick()
+        rule.waitUntil(5_000) { c.state.value.queue.isEmpty() && closed == 0 }
+        rule.onNodeWithTag("select:Empty").performClick()
+        rule.onNodeWithTag("play_all").performClick() // nothing selected: whole folder; revoked subfolder skipped
+        rule.waitUntil(5_000) { closed == 1 }
+        assertEquals(listOf("a"), c.state.value.queue.map { it.title })
     }
 }

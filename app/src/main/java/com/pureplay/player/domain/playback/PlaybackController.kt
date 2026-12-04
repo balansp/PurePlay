@@ -109,13 +109,21 @@ class PlaybackController(
 
     // ---- Queue -------------------------------------------------------------------------------
 
-    /** Replace the queue and start playing (folder browser "Play now"). */
-    suspend fun playNow(tracks: List<Track>) = op {
+    /**
+     * Replace the queue and start playing (folder browser "Play now" / "Play all" / "Shuffle & play").
+     * [shuffle], when given, becomes (and is persisted as) the active mode first. In shuffle modes
+     * playback starts with the first track of the new sequence. The visible queue stays hierarchical.
+     */
+    suspend fun playNow(tracks: List<Track>, shuffle: ShuffleMode? = null) = op {
         val queue = SelectionResolver.dedupe(tracks) { it.id }
         if (queue.isEmpty()) return@op
         persistence.saveQueue(queue)
-        val shuffle = _state.value.shuffle
-        engine.reset(queue.toItems(), shuffle, startId = if (shuffle == ShuffleMode.SHUFFLE_OFF) queue.first().id else null)
+        val mode = shuffle ?: _state.value.shuffle
+        if (mode != _state.value.shuffle) {
+            _state.update { it.copy(shuffle = mode) }
+            persistence.saveModes(mode, _state.value.repeat)
+        }
+        engine.reset(queue.toItems(), mode, startId = if (mode == ShuffleMode.SHUFFLE_OFF) queue.first().id else null)
         _state.update { it.copy(queue = queue) }
         loadCurrent(playWhenReady = true, startPositionMs = 0)
     }

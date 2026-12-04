@@ -143,6 +143,10 @@ private fun PurePlayRoot(playerViewModel: PlayerViewModel) {
                 onPlayNow = { vm.commit(playNow = true) { showBrowser = false } },
                 onRequestCounts = vm::requestCounts,
                 onClearSelection = vm::clearSelection,
+                onBreadcrumb = vm::navigateTo,
+                onToggleAll = vm::toggleAll,
+                onPlayAll = { vm.playAll(shuffle = false) { showBrowser = false } },
+                onShufflePlay = { vm.playAll(shuffle = true) { showBrowser = false } },
             ),
         )
         return

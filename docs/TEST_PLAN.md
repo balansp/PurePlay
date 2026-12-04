@@ -7,7 +7,7 @@ Run everything with:
 ```
 
 All automated tests run on the JVM (plain JUnit, kotlinx-coroutines-test, Turbine, Robolectric 4.16
-for Room/Compose). No emulator, device or real receiver is touched. **Last run: 199 tests, 0
+for Room/Compose). No emulator, device or real receiver is touched. **Last run: 208 tests, 0
 failures, 0 skipped.** The mock-receiver suite was re-run 10× and the HTTP suite 3× to check for
 flakiness (all passed after fixing the races described below).
 
@@ -18,7 +18,7 @@ flakiness (all passed after fixing the races described below).
 | `PlaylistDomainTest` | 7 | Recursive traversal, natural sorting, nested-selection de-duplication, 9-track A. R. Rahman fixture order |
 | `PlaylistRowsTest` | 4 | Hierarchical rows, indentation, hidden common prefix, unique keys |
 | `ShuffleEngineTest` | 22 | All four shuffle modes, three repeat modes, history, direct selection, queue add/remove, seeded determinism |
-| `PlaybackControllerTest` | 18 | Restore without autoplay, completion, repeat, transport switch, persistence of modes, toasts, unsupported formats, paused next/prev |
+| `PlaybackControllerTest` | 28 | Restore without autoplay, completion, repeat, transport switch, persistence of modes, toasts, unsupported formats, paused next/prev |
 | `QueuePersistenceTest` (Robolectric/Room) | 4 | Queue persistence round-trip, replacement, special characters, 2 500-item chunking |
 | `NativeAudioParserTest` | 7 | FLAC STREAMINFO (incl. ID3 prefix, 24/192), WAV, AIFF (80-bit rate), DSF, ALAC (96 kHz via ALACSpecificConfig), garbage → null, quality line |
 | `HeosProtocolTest` | 13 | Command serialization, allowlist, URL/pid validation, encoding, response/event/error parsing, `command under process`, JSON |
@@ -27,9 +27,9 @@ flakiness (all passed after fixing the races described below).
 | `MediaHttpServerTest` (real sockets) | 13 | SHA-256 equality, full GET, ranges (open/suffix/clamped), reassembly hash, HEAD, 416 cases, DLNA headers, unauthorized tokens and traversal, revocation, non-LAN 403, concurrency + 503, interrupted clients, 256 MB sparse file |
 | `MockReceiverTest` (simulated AVR) | 19 | See below |
 | `PlayerScreenTest` (Robolectric Compose) | 11 | Main player, 64 dp button, gestures (left/right; vertical, short & diagonal ignored), playlist view rendering and auto-scroll, shuffle/repeat cycling, play/pause, error/empty states, accessibility actions |
-| `FolderAndDeviceUiTest` (Robolectric Compose) | 6 | Folder navigation/counts/breadcrumb, recursive selection → 9 tracks without duplicates, single file add, search, device selector, manual IP validation |
+| `FolderAndDeviceUiTest` (Robolectric Compose) | 13 | Folder navigation/counts/breadcrumb, clickable and deeply nested breadcrumbs, tri-state select all, Play all / Shuffle & play with and without selection, rapid presses, empty/unreadable folders, recursive selection → 9 tracks without duplicates, single file add, search, device selector, manual IP validation |
 | `VolumeOverlayTest` (Robolectric Compose) | 7 | Overlay size, confirmed value / `--`, 2 s dismissal with timer reset, hide on disconnect, touch pass-through, playlist positioning (8 dp, centred), progress over effective range and clamping |
-| `ScreenshotTest` | 2 | Renders `docs/screenshots/player_and_playlist.png` and `volume_overlay.png` |
+| `ScreenshotTest` | 3 | Renders `docs/screenshots/player_and_playlist.png`, `volume_overlay.png` and `file_explorer.png` |
 
 ### Simulated receiver (`MockReceiver`)
 

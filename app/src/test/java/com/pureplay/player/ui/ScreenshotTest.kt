@@ -15,6 +15,8 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.dp
 
 /**
  * Renders the main player and playlist side by side (Robolectric native graphics) and writes
@@ -34,6 +36,24 @@ class ScreenshotTest {
     @Test
     fun volumeOverlaySideBySide() = capture("volume_overlay.png") {
         PlayerAndPlaylistSideBySide(PreviewPlayerState, VolumeOverlayState(token = 1, active = true, volume = 43.5, ceiling = 75.0))
+    }
+
+    @Test
+    fun fileExplorer() = capture("file_explorer.png") {
+        com.pureplay.player.ui.theme.PurePlayTheme {
+            androidx.compose.foundation.layout.Row {
+                val s = com.pureplay.player.ui.folders.RahmanBrowserPreviewState
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.width(390.dp)) {
+                    com.pureplay.player.ui.folders.FolderBrowserScreen(s, com.pureplay.player.ui.folders.FolderBrowserActions())
+                }
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.width(390.dp)) {
+                    com.pureplay.player.ui.folders.FolderBrowserScreen(
+                        s.copy(selected = s.folders.take(2).associate { it.node.uri to com.pureplay.player.domain.playlist.BrowserSelection(it.node, it.path) }),
+                        com.pureplay.player.ui.folders.FolderBrowserActions(),
+                    )
+                }
+            }
+        }
     }
 
     private fun capture(name: String, content: @androidx.compose.runtime.Composable () -> Unit) {

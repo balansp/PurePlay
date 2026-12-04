@@ -403,4 +403,18 @@ class PlaybackControllerTest {
         noDuration.seekTo(5_000)
         assertTrue(local.calls.none { it.startsWith("seek") })
     }
+
+    @Test
+    fun `playNow with an explicit shuffle mode sets and persists it before starting`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t, p) = controller()
+        c.restore()
+        c.playNow(tracks, ShuffleMode.SHUFFLE_ALL_SONGS)
+        assertEquals(ShuffleMode.SHUFFLE_ALL_SONGS, c.state.value.shuffle)
+        assertEquals(ShuffleMode.SHUFFLE_ALL_SONGS, p.session.shuffle)
+        assertEquals(tracks, c.state.value.queue)                 // visible hierarchy unchanged
+        assertEquals(1, t.calls.count { it.startsWith("load:") })   // one start, first of the shuffled order
+        c.playNow(tracks, ShuffleMode.SHUFFLE_OFF)
+        assertEquals(ShuffleMode.SHUFFLE_OFF, p.session.shuffle)
+        assertEquals("load:Chinna Chinna Aasai@0:play", t.calls.last())
+    }
 }
