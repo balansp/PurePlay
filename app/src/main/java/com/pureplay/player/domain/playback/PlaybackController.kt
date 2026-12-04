@@ -1,0 +1,365 @@
+package com.pureplay.player.domain.playback
+
+import com.pureplay.player.domain.model.PlaybackState
+import com.pureplay.player.domain.model.PlaybackStatus
+import com.pureplay.player.domain.model.RepeatMode
+import com.pureplay.player.domain.model.ShuffleMode
+import com.pureplay.player.domain.model.Track
+import com.pureplay.player.domain.playlist.SelectionResolver
+import com.pureplay.player.domain.shuffle.SequenceItem
+import com.pureplay.player.domain.shuffle.ShuffleEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** Persistence needed by the controller (Room + DataStore in the app, fakes in tests). */
+interface PlaybackPersistence {
+    suspend fun loadQueue(): List<Track>
+    suspend fun saveQueue(queue: List<Track>)
+    suspend fun loadSession(): SavedSession
+    suspend fun saveModes(shuffle: ShuffleMode, repeat: RepeatMode)
+    suspend fun savePosition(trackId: String?, positionMs: Long)
+}
+
+data class SavedSession(
+    val shuffle: ShuffleMode = ShuffleMode.SHUFFLE_OFF,
+    val repeat: RepeatMode = RepeatMode.OFF,
+    val currentTrackId: String? = null,
+    val positionMs: Long = 0,
+)
+
+data class ControllerState(
+    val queue: List<Track> = emptyList(),
+    val playback: PlaybackState = PlaybackState(),
+    val shuffle: ShuffleMode = ShuffleMode.SHUFFLE_OFF,
+    val repeat: RepeatMode = RepeatMode.OFF,
+    val delivery: DeliveryInfo? = null,
+)
+
+/**
+ * Single authoritative playback state. All UI, MediaSession and hardware-button paths call into
+ * this class; it drives exactly one [PlaybackTransport] at a time.
+ *
+ * Never starts playback by itself after restore, transport switch or reconnection.
+ */
+class PlaybackController(
+    private val scope: CoroutineScope,
+    private val persistence: PlaybackPersistence,
+    private val engine: ShuffleEngine = ShuffleEngine(),
+    initialTransport: PlaybackTransport,
+) {
+    private val mutex = Mutex()
+    private val _state = MutableStateFlow(ControllerState())
+    val state: StateFlow<ControllerState> = _state.asStateFlow()
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    /** One-off user-facing messages (toasts). */
+    val messages: SharedFlow<String> = _messages
+
+    private var transport: PlaybackTransport = initialTransport
+    private var transportJob: Job? = null
+    /** Whether the current track has been handed to the transport. */
+    private var loaded = false
+    private var lastSavedPositionAt = 0L
+    private var restored = false
+
+    val activeTransport: PlaybackTransport get() = transport
+
+    init {
+        bindTransport(initialTransport)
+    }
+
+    suspend fun restore() = mutex.withLock {
+        if (restored) return@withLock
+        restored = true
+        val queue = persistence.loadQueue()
+        val session = persistence.loadSession()
+        engine.reset(queue.toItems(), session.shuffle, session.currentTrackId ?: queue.firstOrNull()?.id)
+        val current = queue.firstOrNull { it.id == engine.currentId }
+        val position = if (current?.id == session.currentTrackId) session.positionMs else 0
+        _state.value = ControllerState(
+            queue = queue,
+            shuffle = session.shuffle,
+            repeat = session.repeat,
+            playback = PlaybackState(
+                status = if (current == null) PlaybackStatus.IDLE else PlaybackStatus.PAUSED,
+                currentTrack = current,
+                positionMs = position,
+                durationMs = current?.durationMs ?: 0,
+                transport = transport.kind,
+                canSeek = transport.canSeek,
+            ),
+        )
+        loaded = false
+    }
+
+    // ---- Queue -------------------------------------------------------------------------------
+
+    /** Replace the queue and start playing (folder browser "Play now"). */
+    suspend fun playNow(tracks: List<Track>) = mutex.withLock {
+        val queue = SelectionResolver.dedupe(tracks) { it.id }
+        if (queue.isEmpty()) return@withLock
+        persistence.saveQueue(queue)
+        val shuffle = _state.value.shuffle
+        engine.reset(queue.toItems(), shuffle, startId = if (shuffle == ShuffleMode.SHUFFLE_OFF) queue.first().id else null)
+        _state.update { it.copy(queue = queue) }
+        loadCurrent(playWhenReady = true, startPositionMs = 0)
+    }
+
+    /** Append to the queue (folder browser "Add to playlist"). Duplicates are skipped. */
+    suspend fun addToQueue(tracks: List<Track>) = mutex.withLock {
+        val existing = _state.value.queue
+        val ids = existing.mapTo(HashSet()) { it.id }
+        val added = SelectionResolver.dedupe(tracks) { it.id }.filter { it.id !in ids }
+        if (added.isEmpty()) { _messages.tryEmit("Already in playlist"); return@withLock }
+        val queue = existing + added
+        persistence.saveQueue(queue)
+        if (existing.isEmpty()) {
+            engine.reset(queue.toItems(), _state.value.shuffle, queue.first().id)
+            loaded = false
+        } else engine.onQueueChanged(queue.toItems())
+        _state.update { s ->
+            val current = s.playback.currentTrack ?: queue.firstOrNull { it.id == engine.currentId }
+            s.copy(queue = queue, playback = s.playback.copy(
+                currentTrack = current,
+                status = if (s.playback.status == PlaybackStatus.IDLE) PlaybackStatus.PAUSED else s.playback.status,
+                durationMs = current?.durationMs ?: 0,
+            ))
+        }
+        _messages.tryEmit("Added ${added.size} track${if (added.size == 1) "" else "s"}")
+    }
+
+    suspend fun removeTrack(trackId: String) = mutex.withLock {
+        val s = _state.value
+        val queue = s.queue.filterNot { it.id == trackId }
+        if (queue.size == s.queue.size) return@withLock
+        persistence.saveQueue(queue)
+        val wasCurrent = s.playback.currentTrack?.id == trackId
+        engine.onQueueChanged(queue.toItems())
+        _state.update { it.copy(queue = queue) }
+        if (wasCurrent) {
+            val wasPlaying = s.playback.isPlaying
+            if (engine.currentId == null) stopInternal()
+            else if (wasPlaying) loadCurrent(playWhenReady = true, startPositionMs = 0)
+            else setCurrentWithoutLoading(0)
+        }
+    }
+
+    // ---- Transport controls ---------------------------------------------------------------------
+
+    suspend fun playTrack(trackId: String) = mutex.withLock {
+        if (!engine.select(trackId)) return@withLock
+        loadCurrent(playWhenReady = true, startPositionMs = 0)
+    }
+
+    suspend fun togglePlayPause() = mutex.withLock {
+        val pb = _state.value.playback
+        if (pb.currentTrack == null) return@withLock
+        if (pb.isPlaying) guarded { transport.pause() }
+        else if (!loaded) loadCurrent(playWhenReady = true, startPositionMs = pb.positionMs)
+        else guarded { transport.play() }
+    }
+
+    suspend fun pause() = mutex.withLock {
+        if (_state.value.playback.isPlaying) guarded { transport.pause() }
+    }
+
+    suspend fun play() = mutex.withLock {
+        val pb = _state.value.playback
+        if (pb.currentTrack == null || pb.isPlaying) return@withLock
+        if (!loaded) loadCurrent(playWhenReady = true, startPositionMs = pb.positionMs) else guarded { transport.play() }
+    }
+
+    suspend fun next() = mutex.withLock { advance(automatic = false) }
+
+    suspend fun previous() = mutex.withLock {
+        val pb = _state.value.playback
+        if (pb.positionMs > RESTART_THRESHOLD_MS && transport.canSeek && loaded) {
+            guarded { transport.seekTo(0) }
+            return@withLock
+        }
+        val id = engine.previous(_state.value.repeat)
+        if (id == null) {
+            if (loaded && transport.canSeek) guarded { transport.seekTo(0) }
+            return@withLock
+        }
+        loadCurrent(playWhenReady = pb.isPlaying || !loaded, startPositionMs = 0)
+    }
+
+    suspend fun seekTo(positionMs: Long) = mutex.withLock {
+        val pb = _state.value.playback
+        if (pb.currentTrack == null) return@withLock
+        if (!transport.canSeek) { _messages.tryEmit("Seeking is not supported by ${transport.kind.label}"); return@withLock }
+        val target = positionMs.coerceIn(0, maxOf(pb.durationMs, 0))
+        if (!loaded) {
+            _state.update { it.copy(playback = it.playback.copy(positionMs = target)) }
+            return@withLock
+        }
+        guarded { transport.seekTo(target) }
+    }
+
+    suspend fun cycleShuffle(): ShuffleMode = mutex.withLock {
+        val mode = _state.value.shuffle.next()
+        engine.setMode(mode)
+        _state.update { it.copy(shuffle = mode) }
+        persistence.saveModes(mode, _state.value.repeat)
+        _messages.tryEmit(mode.label)
+        mode
+    }
+
+    suspend fun cycleRepeat(): RepeatMode = mutex.withLock {
+        val mode = _state.value.repeat.next()
+        _state.update { it.copy(repeat = mode) }
+        persistence.saveModes(_state.value.shuffle, mode)
+        _messages.tryEmit(mode.label)
+        mode
+    }
+
+    /**
+     * Switch output. The old transport is stopped and released; the new one is idle until the user
+     * presses play. Position is kept so playback can continue from the same point.
+     */
+    suspend fun switchTransport(newTransport: PlaybackTransport) = mutex.withLock {
+        if (newTransport === transport) return@withLock
+        val old = transport
+        runCatching { old.stop() }
+        runCatching { old.release() }
+        transport = newTransport
+        loaded = false
+        bindTransport(newTransport)
+        _state.update { s ->
+            s.copy(
+                delivery = null,
+                playback = s.playback.copy(
+                    status = if (s.playback.currentTrack == null) PlaybackStatus.IDLE else PlaybackStatus.PAUSED,
+                    transport = newTransport.kind,
+                    canSeek = newTransport.canSeek,
+                    errorMessage = null,
+                ),
+            )
+        }
+    }
+
+    suspend fun persistNow() {
+        val pb = _state.value.playback
+        persistence.savePosition(pb.currentTrack?.id, pb.positionMs)
+    }
+
+    // ---- Internals ------------------------------------------------------------------------------
+
+    private suspend fun advance(automatic: Boolean) {
+        val id = engine.next(_state.value.repeat, automatic)
+        if (id == null) {
+            if (automatic) stopInternal(resetToStart = true)
+            return
+        }
+        val wasPlaying = _state.value.playback.isPlaying || automatic
+        loadCurrent(playWhenReady = wasPlaying || !loaded, startPositionMs = 0)
+    }
+
+    private suspend fun stopInternal(resetToStart: Boolean = false) {
+        runCatching { transport.stop() }
+        loaded = false
+        _state.update { s ->
+            val current = s.queue.firstOrNull { it.id == engine.currentId } ?: s.playback.currentTrack
+            s.copy(playback = s.playback.copy(
+                status = PlaybackStatus.STOPPED,
+                currentTrack = if (s.queue.isEmpty()) null else current,
+                positionMs = if (resetToStart) 0 else s.playback.positionMs,
+            ))
+        }
+        persistNow()
+    }
+
+    private fun setCurrentWithoutLoading(positionMs: Long) {
+        loaded = false
+        _state.update { s ->
+            val current = s.queue.firstOrNull { it.id == engine.currentId }
+            s.copy(playback = s.playback.copy(currentTrack = current, positionMs = positionMs, durationMs = current?.durationMs ?: 0, status = PlaybackStatus.PAUSED))
+        }
+    }
+
+    private suspend fun loadCurrent(playWhenReady: Boolean, startPositionMs: Long) {
+        val track = _state.value.queue.firstOrNull { it.id == engine.currentId } ?: return
+        _state.update { s ->
+            s.copy(playback = s.playback.copy(
+                currentTrack = track,
+                positionMs = startPositionMs,
+                durationMs = track.durationMs ?: 0,
+                status = if (playWhenReady) PlaybackStatus.BUFFERING else PlaybackStatus.PAUSED,
+                errorMessage = null,
+            ))
+        }
+        try {
+            val delivery = transport.load(track, startPositionMs, playWhenReady)
+            loaded = true
+            _state.update { it.copy(delivery = delivery) }
+        } catch (e: UnsupportedFormatException) {
+            loaded = false
+            fail(e.message ?: "Unsupported format")
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            loaded = false
+            fail(e.message ?: "Playback failed")
+        }
+        persistence.savePosition(track.id, startPositionMs)
+    }
+
+    private suspend fun guarded(block: suspend () -> Unit) {
+        try { block() } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            fail(e.message ?: "Command failed")
+        }
+    }
+
+    private fun fail(message: String) {
+        _state.update { it.copy(playback = it.playback.copy(status = PlaybackStatus.ERROR, errorMessage = message)) }
+        _messages.tryEmit(message)
+    }
+
+    private fun bindTransport(t: PlaybackTransport) {
+        transportJob?.cancel()
+        transportJob = scope.launch {
+            t.events.collect { event -> if (t === transport) onTransportEvent(event) }
+        }
+    }
+
+    private suspend fun onTransportEvent(event: TransportEvent) {
+        when (event) {
+            is TransportEvent.Status -> _state.update { it.copy(playback = it.playback.copy(status = event.status)) }
+            is TransportEvent.Position -> {
+                _state.update { s ->
+                    s.copy(playback = s.playback.copy(
+                        positionMs = event.positionMs,
+                        durationMs = event.durationMs?.takeIf { it > 0 } ?: s.playback.durationMs,
+                    ))
+                }
+                val now = System.currentTimeMillis()
+                if (now - lastSavedPositionAt > POSITION_SAVE_INTERVAL_MS) {
+                    lastSavedPositionAt = now
+                    persistNow()
+                }
+            }
+            TransportEvent.Completed -> mutex.withLock { advance(automatic = true) }
+            is TransportEvent.Error -> {
+                loaded = false
+                fail(event.message)
+            }
+        }
+    }
+
+    private fun List<Track>.toItems() = map { SequenceItem(it.id, it.folderKey) }
+
+    companion object {
+        const val RESTART_THRESHOLD_MS = 3_000L
+        private const val POSITION_SAVE_INTERVAL_MS = 5_000L
+    }
+}

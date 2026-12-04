@@ -1,0 +1,407 @@
+package com.pureplay.player.ui.player
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.SubcomposeAsyncImage
+import com.pureplay.player.domain.model.ConnectionState
+import com.pureplay.player.domain.model.RepeatMode
+import com.pureplay.player.domain.model.ShuffleMode
+import com.pureplay.player.ui.components.AudioLabels
+import com.pureplay.player.ui.components.EmbeddedArtwork
+import com.pureplay.player.ui.playlist.PlaylistView
+import com.pureplay.player.ui.theme.PureColors
+import com.pureplay.player.ui.theme.PureIcons
+import kotlin.math.abs
+
+object PlayerTags {
+    const val ARTWORK_REGION = "artwork_region"
+    const val ARTWORK = "artwork"
+    const val PLAYLIST = "playlist"
+    const val PLAY_PAUSE = "play_pause"
+    const val SHUFFLE = "shuffle"
+    const val REPEAT = "repeat"
+    const val NEXT = "next"
+    const val PREVIOUS = "previous"
+    const val FOLDERS = "folders"
+    const val DEVICES = "devices"
+    const val SEEK_BAR = "seek_bar"
+    const val QUALITY = "quality"
+}
+
+/**
+ * Main player. Only the artwork region swaps between artwork and playlist; header, track info,
+ * seek bar and controls stay where they are.
+ */
+@Composable
+fun PlayerScreen(
+    state: PlayerUiState,
+    actions: PlayerActions,
+    playlistVisible: Boolean,
+    onPlaylistVisibleChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    artworkContent: (@Composable (Modifier) -> Unit)? = null,
+) {
+    Column(
+        modifier
+            .fillMaxSize()
+            .background(PureColors.Background)
+            .safeDrawingPadding()
+            .padding(horizontal = 16.dp),
+    ) {
+        Header(state, actions)
+        BoxWithConstraints(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentAlignment = Alignment.Center,
+        ) {
+            val side = minOf(maxWidth, maxHeight)
+            Box(Modifier.size(side).testTag(PlayerTags.ARTWORK_REGION)) {
+                AnimatedContent(
+                    targetState = playlistVisible,
+                    transitionSpec = {
+                        if (targetState) (slideInVertically(tween(220)) { it / 3 } + fadeIn(tween(220))) togetherWith fadeOut(tween(150))
+                        else (slideInVertically(tween(220)) { -it / 3 } + fadeIn(tween(220))) togetherWith fadeOut(tween(150))
+                    },
+                    label = "artworkOrPlaylist",
+                ) { showPlaylist ->
+                    if (showPlaylist) {
+                        PlaylistView(
+                            rows = state.rows,
+                            currentTrackId = state.track?.id,
+                            isPlaying = state.isPlaying,
+                            onTrackClick = actions.onTrackClick,
+                            onRemoveTrack = actions.onRemoveTrack,
+                            onDismiss = { onPlaylistVisibleChange(false) },
+                            modifier = Modifier.fillMaxSize().testTag(PlayerTags.PLAYLIST),
+                        )
+                    } else {
+                        ArtworkArea(state, actions, onShowPlaylist = { onPlaylistVisibleChange(true) }, artworkContent)
+                    }
+                }
+            }
+        }
+        TrackInfo(state, actions)
+        SeekBar(state, actions.onSeek)
+        Controls(state, actions)
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun Header(state: PlayerUiState, actions: PlayerActions) {
+    Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = actions.onFolders, modifier = Modifier.testTag(PlayerTags.FOLDERS)) {
+            Icon(PureIcons.FolderStack, contentDescription = "Browse folders", tint = PureColors.Active, modifier = Modifier.size(26.dp))
+        }
+        Spacer(Modifier.weight(1f))
+        val label = when (state.connection) {
+            ConnectionState.CONNECTING -> "Connecting…"
+            ConnectionState.DISCOVERING -> state.outputName
+            ConnectionState.FAILED -> "Not connected"
+            else -> state.outputName
+        }
+        Text(
+            label,
+            color = if (state.connection == ConnectionState.FAILED) PureColors.Disabled else PureColors.TextSecondary,
+            fontSize = 15.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 220.dp).clickable(onClickLabel = "Choose output", onClick = actions.onDevices),
+        )
+        IconButton(onClick = actions.onDevices, modifier = Modifier.testTag(PlayerTags.DEVICES)) {
+            Icon(
+                PureIcons.Cast,
+                contentDescription = "Choose output device. Current: ${state.outputName}",
+                tint = if (state.connection == ConnectionState.CONNECTED) PureColors.Active else PureColors.TextSecondary,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ArtworkArea(
+    state: PlayerUiState,
+    actions: PlayerActions,
+    onShowPlaylist: () -> Unit,
+    artworkContent: (@Composable (Modifier) -> Unit)?,
+) {
+    val density = LocalDensity.current
+    val threshold = with(density) { 72.dp.toPx() }
+    val onNext by rememberUpdatedState(actions.onNext)
+    val onPrevious by rememberUpdatedState(actions.onPrevious)
+    val showPlaylist by rememberUpdatedState(onShowPlaylist)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .testTag(PlayerTags.ARTWORK)
+            .semantics {
+                contentDescription = "Album artwork"
+                customActions = listOf(
+                    CustomAccessibilityAction("Show playlist") { showPlaylist(); true },
+                    CustomAccessibilityAction("Next track") { onNext(); true },
+                    CustomAccessibilityAction("Previous track") { onPrevious(); true },
+                )
+            }
+            .pointerInput(Unit) {
+                var total = Offset.Zero
+                detectDragGestures(
+                    onDragStart = { total = Offset.Zero },
+                    onDragEnd = {
+                        val (dx, dy) = total
+                        // Direction must clearly dominate to avoid accidental track changes.
+                        when {
+                            abs(dx) > threshold && abs(dx) > abs(dy) * 1.5f -> if (dx < 0) onNext() else onPrevious()
+                            -dy > threshold && abs(dy) > abs(dx) * 1.5f -> showPlaylist()
+                        }
+                    },
+                    onDrag = { change, amount -> change.consume(); total += amount },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        val shape = RoundedCornerShape(6.dp)
+        when {
+            artworkContent != null -> artworkContent(Modifier.fillMaxSize().clip(shape))
+            state.track != null -> SubcomposeAsyncImage(
+                model = EmbeddedArtwork(state.track.uri),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+                loading = { ArtworkPlaceholder() },
+                error = { ArtworkPlaceholder() },
+                success = { s ->
+                    // Fit preserves the original aspect ratio; corners are clipped on the image itself.
+                    androidx.compose.foundation.Image(
+                        painter = s.painter, contentDescription = null, contentScale = ContentScale.Fit,
+                        modifier = Modifier.clip(shape),
+                    )
+                },
+            )
+            else -> ArtworkPlaceholder()
+        }
+    }
+}
+
+@Composable
+fun ArtworkPlaceholder(modifier: Modifier = Modifier) {
+    Box(
+        modifier.fillMaxSize().clip(RoundedCornerShape(6.dp)).background(PureColors.Surface),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(PureIcons.MusicNote, contentDescription = null, tint = PureColors.Disabled, modifier = Modifier.size(72.dp))
+    }
+}
+
+@Composable
+private fun TrackInfo(state: PlayerUiState, actions: PlayerActions) {
+    val track = state.track
+    Column(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            track?.title ?: "No track",
+            fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = PureColors.TextPrimary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            track?.let(AudioLabels::subtitle) ?: "Tap the folder icon to add music",
+            fontSize = 16.sp, color = PureColors.TextSecondary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+        )
+        if (track != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                AudioLabels.qualityLine(track),
+                fontSize = 14.sp, color = PureColors.TextSecondary, letterSpacing = 0.3.sp,
+                modifier = Modifier
+                    .testTag(PlayerTags.QUALITY)
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable(onClickLabel = "Show audio information", onClick = actions.onAudioInfo)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+        state.errorMessage?.let {
+            Spacer(Modifier.height(4.dp))
+            Text(it, fontSize = 13.sp, color = PureColors.TextPrimary, maxLines = 2, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+private fun SeekBar(state: PlayerUiState, onSeek: (Long) -> Unit) {
+    val duration = state.durationMs.coerceAtLeast(0)
+    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    var widthPx by remember { mutableFloatStateOf(1f) }
+    val fraction = dragFraction ?: if (duration > 0) (state.positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    val enabled = state.canSeek && duration > 0 && state.track != null
+    val seek by rememberUpdatedState(onSeek)
+    Column(Modifier.fillMaxWidth()) {
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(24.dp)
+                .testTag(PlayerTags.SEEK_BAR)
+                .semantics {
+                    contentDescription = "Seek"
+                    stateDescription = "${AudioLabels.time(state.positionMs)} of ${AudioLabels.time(duration)}"
+                    progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                    if (enabled) setProgress { v -> seek((v.coerceIn(0f, 1f) * duration).toLong()); true }
+                }
+                .pointerInput(enabled, duration) {
+                    if (!enabled) return@pointerInput
+                    widthPx = size.width.toFloat()
+                    detectTapGestures { o -> seek(((o.x / size.width).coerceIn(0f, 1f) * duration).toLong()) }
+                }
+                .pointerInput(enabled, duration) {
+                    if (!enabled) return@pointerInput
+                    detectHorizontalDragGestures(
+                        onDragStart = { o -> dragFraction = (o.x / size.width).coerceIn(0f, 1f) },
+                        onDragEnd = { dragFraction?.let { seek((it * duration).toLong()) }; dragFraction = null },
+                        onDragCancel = { dragFraction = null },
+                        onHorizontalDrag = { change, _ -> change.consume(); dragFraction = (change.position.x / size.width).coerceIn(0f, 1f) },
+                    )
+                },
+        ) {
+            val h = 4.dp.toPx()
+            val y = (size.height - h) / 2
+            val r = CornerRadius(h / 2, h / 2)
+            drawRoundRect(PureColors.Divider, Offset(0f, y), Size(size.width, h), r)
+            drawRoundRect(if (enabled || duration > 0) PureColors.Active else PureColors.Disabled, Offset(0f, y), Size(size.width * fraction, h), r)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 2.dp)) {
+            val shownPos = dragFraction?.let { (it * duration).toLong() } ?: state.positionMs
+            Text(AudioLabels.time(shownPos), fontSize = 16.sp, color = PureColors.TextSecondary)
+            Spacer(Modifier.weight(1f))
+            Text(if (duration > 0) AudioLabels.time(duration) else "--:--", fontSize = 16.sp, color = PureColors.TextSecondary)
+        }
+    }
+}
+
+@Composable
+private fun Controls(state: PlayerUiState, actions: PlayerActions) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 18.dp).heightIn(min = 72.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val shuffleOn = state.shuffle != ShuffleMode.SHUFFLE_OFF
+        ControlButton(
+            icon = shuffleIcon(state.shuffle),
+            description = "Shuffle: ${state.shuffle.label}",
+            tint = if (shuffleOn) PureColors.Active else PureColors.Disabled,
+            onClick = actions.onShuffle, tag = PlayerTags.SHUFFLE, stateText = state.shuffle.label,
+        )
+        ControlButton(PureIcons.Previous, "Previous track", PureColors.Active, actions.onPrevious, PlayerTags.PREVIOUS)
+        PlayPauseButton(state.isPlaying, enabled = state.track != null, onClick = actions.onPlayPause)
+        ControlButton(PureIcons.Next, "Next track", PureColors.Active, actions.onNext, PlayerTags.NEXT)
+        ControlButton(
+            icon = if (state.repeat == RepeatMode.ONE) PureIcons.RepeatOne else PureIcons.Repeat,
+            description = "Repeat: ${state.repeat.label}",
+            tint = if (state.repeat == RepeatMode.OFF) PureColors.Disabled else PureColors.Active,
+            onClick = actions.onRepeat, tag = PlayerTags.REPEAT, stateText = state.repeat.label,
+        )
+    }
+}
+
+fun shuffleIcon(mode: ShuffleMode): ImageVector = when (mode) {
+    ShuffleMode.SHUFFLE_ALL_SONGS, ShuffleMode.SHUFFLE_OFF -> PureIcons.ShuffleAll
+    ShuffleMode.SHUFFLE_FOLDERS -> PureIcons.ShuffleFolders
+    ShuffleMode.SHUFFLE_SONGS_WITHIN_FOLDERS -> PureIcons.ShuffleWithinFolders
+}
+
+@Composable
+private fun ControlButton(icon: ImageVector, description: String, tint: Color, onClick: () -> Unit, tag: String, stateText: String? = null) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.size(52.dp).testTag(tag).semantics { stateText?.let { stateDescription = it } },
+    ) {
+        Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(26.dp))
+    }
+}
+
+@Composable
+private fun PlayPauseButton(isPlaying: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(64.dp)
+            .clip(CircleShape)
+            .background(PureColors.Surface)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .testTag(PlayerTags.PLAY_PAUSE)
+            .semantics { role = Role.Button },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            if (isPlaying) PureIcons.Pause else PureIcons.Play,
+            contentDescription = if (isPlaying) "Pause" else "Play",
+            tint = if (enabled) PureColors.Active else PureColors.Disabled,
+            modifier = Modifier.size(32.dp),
+        )
+    }
+}

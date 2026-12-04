@@ -1,0 +1,181 @@
+package com.pureplay.player
+
+import android.Manifest
+import android.content.ComponentName
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.view.KeyEvent
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import com.pureplay.player.service.PlaybackService
+import com.pureplay.player.ui.devices.DeviceSelectorDialog
+import com.pureplay.player.ui.devices.DevicesViewModel
+import com.pureplay.player.ui.folders.FolderBrowserActions
+import com.pureplay.player.ui.folders.FolderBrowserScreen
+import com.pureplay.player.ui.folders.FolderBrowserViewModel
+import com.pureplay.player.ui.player.AudioInfoDialog
+import com.pureplay.player.ui.player.PlayerScreen
+import com.pureplay.player.ui.player.PlayerViewModel
+import com.pureplay.player.ui.theme.PurePlayTheme
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.launch
+
+@AndroidEntryPoint
+class MainActivity : ComponentActivity() {
+
+    private val playerViewModel: PlayerViewModel by viewModels()
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var lastVolumeToast = 0L
+
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+
+        lifecycleScope.launch {
+            playerViewModel.controller.restore()
+            playerViewModel.receivers.autoReconnect()
+        }
+        lifecycleScope.launch {
+            playerViewModel.messages.collect { Toast.makeText(this@MainActivity, it, Toast.LENGTH_SHORT).show() }
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+
+        setContent { PurePlayTheme { PurePlayRoot(playerViewModel) } }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Binding a controller creates the MediaSession (notification, lock screen controls).
+        controllerFuture = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
+    }
+
+    override fun onStop() {
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+        lifecycleScope.launch { playerViewModel.controller.persistNow() }
+        super.onStop()
+    }
+
+    /**
+     * While a receiver session is active, hardware volume keys control the receiver (through the
+     * safety guard) instead of phone media volume. Otherwise normal Android behaviour applies.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val isVolume = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+        if (isVolume && playerViewModel.receivers.isRemoteActive) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                val up = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP
+                lifecycleScope.launch {
+                    val refusal = playerViewModel.receivers.volumeStep(up)
+                    val now = System.currentTimeMillis()
+                    if (refusal != null && now - lastVolumeToast > 2_000) {
+                        lastVolumeToast = now
+                        Toast.makeText(this@MainActivity, refusal, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+}
+
+@Composable
+private fun PurePlayRoot(playerViewModel: PlayerViewModel) {
+    var showBrowser by rememberSaveable { mutableStateOf(false) }
+    var playlistVisible by rememberSaveable { mutableStateOf(false) }
+    var showDevices by rememberSaveable { mutableStateOf(false) }
+    var showInfo by rememberSaveable { mutableStateOf(false) }
+
+    val state by playerViewModel.uiState.collectAsStateWithLifecycle()
+
+    if (showBrowser) {
+        val vm: FolderBrowserViewModel = hiltViewModel()
+        val browser by vm.state.collectAsStateWithLifecycle()
+        val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            uri?.let { vm.onRootAdded(it.toString()) }
+        }
+        val context = androidx.compose.ui.platform.LocalContext.current
+        LaunchedEffect(browser.message) {
+            browser.message?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show(); vm.consumeMessage() }
+        }
+        FolderBrowserScreen(
+            state = browser,
+            actions = FolderBrowserActions(
+                onBack = { if (!vm.up()) showBrowser = false },
+                onOpen = vm::open,
+                onToggle = vm::toggle,
+                onQuery = vm::setQuery,
+                onAddRoot = { picker.launch(null) },
+                onAddToPlaylist = { vm.commit(playNow = false) { showBrowser = false } },
+                onPlayNow = { vm.commit(playNow = true) { showBrowser = false; playlistVisible = false } },
+                onRequestCounts = vm::requestCounts,
+                onClearSelection = vm::clearSelection,
+            ),
+        )
+        return
+    }
+
+    BackHandler(enabled = playlistVisible) { playlistVisible = false }
+
+    PlayerScreen(
+        state = state,
+        actions = playerViewModel.actions.copy(
+            onFolders = { showBrowser = true },
+            onDevices = { showDevices = true },
+            onAudioInfo = { showInfo = true },
+        ),
+        playlistVisible = playlistVisible,
+        onPlaylistVisibleChange = { playlistVisible = it },
+    )
+
+    if (showDevices) {
+        val vm: DevicesViewModel = hiltViewModel()
+        val receiver by vm.receiverState.collectAsStateWithLifecycle()
+        val discovered by vm.discovered.collectAsStateWithLifecycle()
+        val scanning by vm.scanning.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) { vm.refresh() }
+        DeviceSelectorDialog(
+            receiver = receiver,
+            discovered = discovered,
+            scanning = scanning,
+            onRefresh = { vm.refresh() },
+            onManual = { vm.refresh(it) },
+            onSelect = { vm.connect(it) },
+            onUseLocal = { vm.useLocal() },
+            onDismiss = { showDevices = false },
+        )
+    }
+
+    if (showInfo) {
+        val c by playerViewModel.controllerState.collectAsStateWithLifecycle()
+        val r by playerViewModel.receivers.state.collectAsStateWithLifecycle()
+        val track = c.playback.currentTrack
+        if (track == null) showInfo = false
+        else AudioInfoDialog(track, c.playback.transport, c.delivery, r) { showInfo = false }
+    }
+}

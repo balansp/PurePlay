@@ -1,0 +1,204 @@
+package com.pureplay.player.domain.shuffle
+
+import com.pureplay.player.domain.model.RepeatMode
+import com.pureplay.player.domain.model.ShuffleMode
+import kotlin.random.Random
+
+/** Minimal view of a queue entry for sequencing. Items are passed in visible (natural) queue order. */
+data class SequenceItem(val id: String, val folderKey: String)
+
+/**
+ * Internal playback order, kept separate from the visible playlist.
+ *
+ * Rules (also documented in ARCHITECTURE.md and covered by ShuffleEngineTest):
+ * - SHUFFLE_OFF: natural queue order. From the current track to the end.
+ * - Shuffle modes build a *cycle* that contains every queue entry exactly once. Tracks already
+ *   played in the cycle (before the cursor) are never repeated until the cycle is exhausted.
+ * - Changing mode never changes the current track; only the upcoming order is rebuilt.
+ * - Direct selection makes the selected track current. In shuffle modes the upcoming order is
+ *   rebuilt around it; already-played tracks stay played.
+ * - Queue additions are merged into the upcoming part of the cycle; removals are dropped.
+ * - Repeat ONE repeats the current track on automatic advance only; manual next/previous move on.
+ * - Repeat ALL starts a new cycle (re-shuffled for shuffle modes) once the cycle is exhausted.
+ * - Repeat OFF ends playback after the last track of the cycle.
+ * - Previous uses play history first, so it returns to what was actually heard.
+ */
+class ShuffleEngine(private val random: Random = Random.Default) {
+
+    var mode: ShuffleMode = ShuffleMode.SHUFFLE_OFF
+        private set
+
+    private var items: List<SequenceItem> = emptyList()
+    private var order: MutableList<String> = mutableListOf()
+    private var cursor: Int = -1
+    private val history = ArrayDeque<String>()
+
+    val currentId: String? get() = order.getOrNull(cursor)
+    val upcoming: List<String> get() = if (cursor < 0) order.toList() else order.drop(cursor + 1)
+    val orderSnapshot: List<String> get() = order.toList()
+    val historySnapshot: List<String> get() = history.toList()
+
+    /** Replace the queue entirely (e.g. "Play now"), optionally starting at [startId]. */
+    fun reset(newItems: List<SequenceItem>, newMode: ShuffleMode, startId: String? = null) {
+        items = newItems
+        mode = newMode
+        history.clear()
+        order = mutableListOf()
+        cursor = -1
+        if (newItems.isEmpty()) return
+        val start = startId?.takeIf { id -> newItems.any { it.id == id } }
+        if (start == null && mode != ShuffleMode.SHUFFLE_OFF) {
+            order = generate(newItems, anchor = null).toMutableList()
+            cursor = 0
+        } else {
+            rebuild(start ?: newItems.first().id, playedPrefix = emptyList())
+        }
+    }
+
+    fun setMode(newMode: ShuffleMode) {
+        if (newMode == mode) return
+        mode = newMode
+        val current = currentId ?: return
+        val prefix = if (newMode == ShuffleMode.SHUFFLE_OFF) emptyList() else order.take(cursor)
+        rebuild(current, prefix)
+    }
+
+    /** Make [id] current because the user tapped it. Returns false if [id] is not queued. */
+    fun select(id: String): Boolean {
+        if (items.none { it.id == id }) return false
+        currentId?.let { if (it != id) pushHistory(it) }
+        val prefix = if (mode == ShuffleMode.SHUFFLE_OFF || cursor < 0) emptyList()
+        else order.take(cursor + 1).filter { it != id }
+        rebuild(id, prefix)
+        return true
+    }
+
+    /**
+     * Advance. [automatic] is true when the previous track finished on its own.
+     * Returns the new current id, or null when playback should end.
+     */
+    fun next(repeat: RepeatMode, automatic: Boolean): String? {
+        val current = currentId ?: return null
+        if (automatic && repeat == RepeatMode.ONE) return current
+        if (cursor + 1 < order.size) {
+            pushHistory(current)
+            cursor++
+            return currentId
+        }
+        val wraps = repeat == RepeatMode.ALL || (repeat == RepeatMode.ONE && !automatic)
+        if (!wraps) return null
+        pushHistory(current)
+        if (mode == ShuffleMode.SHUFFLE_OFF) {
+            order = items.map { it.id }.toMutableList()
+        } else {
+            val fresh = generate(items, anchor = null).toMutableList()
+            // Avoid hearing the same track twice in a row across a cycle boundary.
+            if (fresh.size > 1 && fresh.first() == current) fresh.add(fresh.removeAt(0))
+            order = fresh
+        }
+        cursor = 0
+        return currentId
+    }
+
+    /** Go back to the previously heard track. Returns null when there is nothing earlier. */
+    fun previous(repeat: RepeatMode): String? {
+        val target = history.removeLastOrNull()
+        if (target != null && items.any { it.id == target }) {
+            val idx = order.indexOf(target)
+            when {
+                idx in 0 until cursor -> cursor = idx
+                else -> {
+                    if (idx >= 0) order.removeAt(idx)
+                    order.add(cursor.coerceAtLeast(0), target)
+                }
+            }
+            return currentId
+        }
+        if (cursor > 0) {
+            cursor--
+            return currentId
+        }
+        if (repeat == RepeatMode.ALL && mode == ShuffleMode.SHUFFLE_OFF && order.isNotEmpty()) {
+            order = items.map { it.id }.toMutableList()
+            cursor = order.lastIndex
+            return currentId
+        }
+        return null
+    }
+
+    /**
+     * The queue changed (append or removal). Played/upcoming state is preserved. If the current
+     * track was removed, the track that takes its place in the order becomes current.
+     */
+    fun onQueueChanged(newItems: List<SequenceItem>) {
+        val ids = newItems.mapTo(HashSet()) { it.id }
+        items = newItems
+        history.removeAll { it !in ids }
+        if (newItems.isEmpty()) {
+            order = mutableListOf(); cursor = -1; return
+        }
+        var current = currentId
+        if (current != null && current !in ids) {
+            current = order.drop(cursor + 1).firstOrNull { it in ids }
+                ?: newItems.firstOrNull()?.id.takeIf { mode != ShuffleMode.SHUFFLE_OFF }
+        }
+        if (current == null) {
+            if (cursor < 0) { order = items.map { it.id }.toMutableList(); cursor = 0 }
+            else { order = order.filter { it in ids }.toMutableList(); cursor = order.size }
+            return
+        }
+        val prefix = if (mode == ShuffleMode.SHUFFLE_OFF) emptyList()
+        else order.take(cursor.coerceAtLeast(0)).filter { it in ids && it != current }
+        rebuild(current, prefix)
+    }
+
+    private fun pushHistory(id: String) {
+        history.addLast(id)
+        while (history.size > MAX_HISTORY) history.removeFirst()
+    }
+
+    private fun rebuild(current: String, playedPrefix: List<String>) {
+        if (mode == ShuffleMode.SHUFFLE_OFF) {
+            order = items.map { it.id }.toMutableList()
+            cursor = order.indexOf(current)
+            return
+        }
+        val played = playedPrefix.toHashSet()
+        val remaining = items.filter { it.id != current && it.id !in played }
+        order = (playedPrefix + current + generate(remaining, anchor = items.first { it.id == current }))
+            .toMutableList()
+        cursor = playedPrefix.size
+    }
+
+    /** Generates an order for [pool] (natural order input). [anchor] is the current track, not in [pool]. */
+    private fun generate(pool: List<SequenceItem>, anchor: SequenceItem?): List<String> = when (mode) {
+        ShuffleMode.SHUFFLE_OFF -> pool.map { it.id }
+        ShuffleMode.SHUFFLE_ALL_SONGS -> pool.map { it.id }.shuffled(random)
+        ShuffleMode.SHUFFLE_FOLDERS -> {
+            val naturalIndex = items.withIndex().associate { it.value.id to it.index }
+            val anchorIdx = anchor?.let { naturalIndex[it.id] } ?: -1
+            // Rest of the current folder continues in order; the rest are whole folders in random order.
+            val continuing = pool.filter { anchor != null && it.folderKey == anchor.folderKey && naturalIndex.getValue(it.id) > anchorIdx }
+            val others = pool.filterNot { it in continuing }
+            continuing.map { it.id } + groupByFolder(others).shuffled(random).flatten().map { it.id }
+        }
+        ShuffleMode.SHUFFLE_SONGS_WITHIN_FOLDERS -> {
+            val groups = groupByFolder(pool)
+            val startAt = anchor?.let { a -> groups.indexOfFirst { it.first().folderKey == a.folderKey } } ?: -1
+            val rotated = if (startAt > 0) groups.drop(startAt) + groups.take(startAt) else groups
+            rotated.flatMap { g -> g.map { it.id }.shuffled(random) }
+        }
+    }
+
+    /** Groups contiguous runs by folder, preserving natural order (a folder split by the queue stays split). */
+    private fun groupByFolder(pool: List<SequenceItem>): List<List<SequenceItem>> {
+        val groups = mutableListOf<MutableList<SequenceItem>>()
+        val byKey = LinkedHashMap<String, MutableList<SequenceItem>>()
+        for (item in pool) byKey.getOrPut(item.folderKey) { mutableListOf<SequenceItem>().also { groups += it } } += item
+        return groups
+    }
+
+    companion object {
+        const val MAX_HISTORY = 500
+    }
+}

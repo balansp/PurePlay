@@ -1,0 +1,220 @@
+package com.pureplay.player.domain.safety
+
+import com.pureplay.player.domain.model.ReceiverVolume
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.atomic.AtomicLong
+
+/** A command the guard has approved, in the exact form the transport may send. */
+sealed interface ApprovedCommand {
+    data class Transport(val command: ReceiverCommand) : ApprovedCommand
+    data class Query(val command: ReceiverCommand) : ApprovedCommand
+    data class AbsoluteVolume(val write: VolumeWrite) : ApprovedCommand
+    /** Smallest relative decrease; only used when the current volume is unknown (decrease is the safe direction). */
+    data object StepDown : ApprovedCommand
+}
+
+/** Implemented by the receiver session. Only the guard calls it. */
+interface ReceiverControlPort {
+    /** True when an absolute 0.5 dB-capable volume channel (Denon "MV") is available. */
+    val absoluteVolumeAvailable: Boolean
+    suspend fun perform(command: ApprovedCommand): Any?
+}
+
+data class SafetyPolicy(
+    /** Application command ceiling on the Denon absolute scale (75 == -5 dB). Not a hardware guarantee. */
+    val volumeCeiling: Double = 75.0,
+    val staleVolumeAfterMs: Long = 2_000,
+    val minVolumeIntervalMs: Long = 150,
+    val maxCommandsPerSecond: Int = 10,
+    val commandTimeoutMs: Long = 5_000,
+    val maxQueryRetries: Int = 2,
+    val retryBaseDelayMs: Long = 250,
+) {
+    init {
+        require(volumeCeiling <= 75.0) { "The application ceiling must never exceed 75 (-5 dB)" }
+    }
+}
+
+/**
+ * ReceiverSafetyGuard — every receiver control command passes through [execute].
+ *
+ * Fails closed: unknown identity, unknown/stale volume, malformed parameters, an ended session
+ * or flooding all cause rejection rather than a best-effort send.
+ */
+class ReceiverSafetyGuard(
+    private val policy: SafetyPolicy = SafetyPolicy(),
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    private val mutex = Mutex()
+    private val epoch = AtomicLong(0)
+
+    @Volatile private var port: ReceiverControlPort? = null
+    @Volatile private var identityVerified = false
+    @Volatile private var allowedMediaPrefix: String? = null
+    private val volumeState = kotlinx.coroutines.flow.MutableStateFlow<ReceiverVolume?>(null)
+    private var volume: ReceiverVolume?
+        get() = volumeState.value
+        set(value) { volumeState.value = value }
+    @Volatile private var receiverMax: Double? = null
+    private var lastVolumeWriteAt = Long.MIN_VALUE / 2
+    private val recentCommands = ArrayDeque<Long>()
+
+    /** Last receiver-reported (or just-written) volume; null when unknown. */
+    val volumeFlow: kotlinx.coroutines.flow.StateFlow<ReceiverVolume?> get() = volumeState
+    val currentVolume: ReceiverVolume? get() = volume
+    val effectiveCeiling: Double get() = minOf(policy.volumeCeiling, receiverMax ?: policy.volumeCeiling)
+    val isSessionActive: Boolean get() = port != null && identityVerified
+
+    /**
+     * Starts a control session. Volume state from any previous session is discarded — it is never
+     * restored or replayed.
+     */
+    fun beginSession(port: ReceiverControlPort, identityVerified: Boolean, allowedMediaPrefix: String?): Long {
+        val e = epoch.incrementAndGet()
+        this.port = port
+        this.identityVerified = identityVerified
+        this.allowedMediaPrefix = allowedMediaPrefix
+        volume = null
+        receiverMax = null
+        recentCommands.clear()
+        return e
+    }
+
+    fun updateAllowedMediaPrefix(prefix: String?) { allowedMediaPrefix = prefix }
+
+    /** Ends the session; commands still waiting for the lock are discarded. */
+    fun endSession() {
+        epoch.incrementAndGet()
+        port = null
+        identityVerified = false
+        volume = null
+        receiverMax = null
+    }
+
+    /** Receiver-reported volume (including external changes from the remote or other apps). */
+    fun observeVolume(absolute: Double, maxAbsolute: Double? = null) {
+        if (!DenonVolumeScale.isValid(absolute)) return
+        maxAbsolute?.let { observeMaxVolume(it) }
+        volume = ReceiverVolume(absolute, now(), receiverMax)
+    }
+
+    fun observeMaxVolume(maxAbsolute: Double) {
+        if (maxAbsolute in DenonVolumeScale.MIN..DenonVolumeScale.MAX) receiverMax = maxAbsolute
+    }
+
+    fun invalidateVolume() { volume = null }
+
+    suspend fun execute(command: ReceiverCommand): GuardResult<Any?> {
+        val myEpoch = epoch.get()
+        validate(command)?.let { return GuardResult.Rejected(it) }
+        if (command is ReceiverCommand.VolumeStep) {
+            // Drop (never queue) bursts of hardware button events so stale steps are never replayed.
+            val t = now()
+            if (t - lastVolumeWriteAt < policy.minVolumeIntervalMs) return GuardResult.Rejected("Volume rate limited")
+        }
+        return mutex.withLock {
+            if (epoch.get() != myEpoch) return@withLock GuardResult.Rejected("Session ended; command discarded")
+            val p = port ?: return@withLock GuardResult.Rejected("No receiver session")
+            if (!identityVerified) return@withLock GuardResult.Rejected("Receiver identity not verified")
+            if (!admitRate()) return@withLock GuardResult.Rejected("Command rate limited")
+            when (command) {
+                is ReceiverCommand.VolumeStep -> volumeStep(p, command.up, myEpoch)
+                else -> run(p, command)
+            }
+        }
+    }
+
+    private fun validate(command: ReceiverCommand): String? = when (command) {
+        is ReceiverCommand.LoadMedia -> {
+            val prefix = allowedMediaPrefix
+            when {
+                prefix == null -> "Media server not running"
+                !command.url.startsWith(prefix) -> "URL is not an authorised PurePlay media URL"
+                command.url.any { it.isWhitespace() || it.code < 0x20 } -> "Malformed URL"
+                command.mimeType.isBlank() || command.mimeType.any { it == '\r' || it == '\n' } -> "Malformed MIME type"
+                listOfNotNull(command.title, command.artist, command.album).any { s -> s.any { it == '\r' || it == '\n' } } -> "Malformed metadata"
+                else -> null
+            }
+        }
+        is ReceiverCommand.Seek -> if (command.positionMs !in 0..MAX_SEEK_MS) "Seek position out of range" else null
+        else -> null
+    }
+
+    private fun admitRate(): Boolean {
+        val t = now()
+        while (recentCommands.isNotEmpty() && t - recentCommands.first() >= 1_000) recentCommands.removeFirst()
+        if (recentCommands.size >= policy.maxCommandsPerSecond) return false
+        recentCommands.addLast(t)
+        return true
+    }
+
+    private suspend fun run(p: ReceiverControlPort, command: ReceiverCommand): GuardResult<Any?> {
+        val approved = if (command.category == ReceiverCommand.Category.QUERY) ApprovedCommand.Query(command)
+        else ApprovedCommand.Transport(command)
+        val attempts = if (command.category == ReceiverCommand.Category.QUERY) policy.maxQueryRetries + 1 else 1
+        var lastError: Throwable? = null
+        repeat(attempts) { attempt ->
+            if (attempt > 0) delay(policy.retryBaseDelayMs shl (attempt - 1))
+            try {
+                return GuardResult.Ok(withTimeout(policy.commandTimeoutMs) { p.perform(approved) })
+            } catch (e: CancellationException) {
+                if (e is kotlinx.coroutines.TimeoutCancellationException) lastError = e else throw e
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        return GuardResult.Failed(lastError?.message ?: "Command failed")
+    }
+
+    private suspend fun volumeStep(p: ReceiverControlPort, up: Boolean, myEpoch: Long): GuardResult<Any?> {
+        var current = volume?.takeIf { now() - it.observedAtMs <= policy.staleVolumeAfterMs }
+        if (current == null && p.absoluteVolumeAvailable) {
+            // Refresh once; the port reports the fresh value back through observeVolume().
+            runCatching { withTimeout(policy.commandTimeoutMs) { p.perform(ApprovedCommand.Query(ReceiverCommand.QueryVolume)) } }
+            if (epoch.get() != myEpoch) return GuardResult.Rejected("Session ended; command discarded")
+            current = volume?.takeIf { now() - it.observedAtMs <= policy.staleVolumeAfterMs }
+        }
+        val write: ApprovedCommand = if (up) {
+            if (!p.absoluteVolumeAvailable) return GuardResult.Rejected("No verified 0.5 dB volume channel; increase refused")
+            val c = current ?: return GuardResult.Rejected("Receiver volume unknown or stale; increase refused")
+            val ceiling = effectiveCeiling
+            if (c.absolute >= ceiling) return GuardResult.Rejected("At or above volume ceiling; only reduction allowed")
+            val target = DenonVolumeScale.snapDown(minOf(c.absolute + DenonVolumeScale.STEP, ceiling))
+            if (target <= c.absolute) return GuardResult.Rejected("No safe increase available")
+            ApprovedCommand.AbsoluteVolume(VolumeWrite(target, c.absolute))
+        } else {
+            val c = current
+            if (c != null && p.absoluteVolumeAvailable) {
+                val target = DenonVolumeScale.snapDown(maxOf(c.absolute - DenonVolumeScale.STEP, DenonVolumeScale.MIN))
+                if (target >= c.absolute) return GuardResult.Rejected("Already at minimum")
+                ApprovedCommand.AbsoluteVolume(VolumeWrite(target, c.absolute))
+            } else ApprovedCommand.StepDown
+        }
+        lastVolumeWriteAt = now()
+        return try {
+            withTimeout(policy.commandTimeoutMs) { p.perform(write) }
+            if (write is ApprovedCommand.AbsoluteVolume) {
+                volume = ReceiverVolume(write.write.targetAbsolute, now(), receiverMax)
+            } else {
+                volume = null
+            }
+            GuardResult.Ok(write)
+        } catch (e: CancellationException) {
+            if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+            volume = null
+            GuardResult.Failed("Volume command timed out")
+        } catch (e: Exception) {
+            // Outcome unknown: force a fresh read before any further increase.
+            volume = null
+            GuardResult.Failed(e.message ?: "Volume command failed")
+        }
+    }
+
+    companion object {
+        const val MAX_SEEK_MS = 24L * 60 * 60 * 1000
+    }
+}

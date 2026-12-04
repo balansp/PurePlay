@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pp_background">#FF101010</color>
+    <color name="pp_icon_foreground">#FFFFFFFF</color>
+    <color name="pp_icon_background">#FF000000</color>
+</resources>
