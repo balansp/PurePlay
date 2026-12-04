@@ -33,7 +33,8 @@ Top to bottom, edge-to-edge with system-inset padding (`safeDrawingPadding`):
    grey otherwise. "Connecting…" / "Not connected" replace the name transiently.
 2. **Artwork region** (fills remaining height) — square artwork anchored under the header,
    `ContentScale.Fit` (original aspect ratio preserved), embedded art via Coil, monochrome note
-   placeholder otherwise. The playlist replaces *only this region* and uses its full height.
+   placeholder otherwise. Artwork is always shown by default. The playlist view (when shown)
+   replaces *only this region* and uses its full height; there is currently no control that opens it.
 3. **Track info** — title (22 sp semibold), "Album · Artist" (16 sp secondary), quality line
    (14 sp secondary, e.g. `FLAC · 16-bit / 44.1 kHz`, `DSD64 · 2.8224 MHz`). Only values read from
    the file are shown. Tapping the quality line opens the audio-information dialog.
@@ -49,18 +50,15 @@ below), bottom navigation, playlist preview/handle, home screen, EQ/DSP, FABs, o
 
 | Gesture | Action | Threshold |
 |---|---|---|
-| Swipe up on artwork | Show playlist | ≥ 72 dp vertical, ≥ 1.5× horizontal |
 | Swipe left on artwork | Next track | ≥ 72 dp horizontal, ≥ 1.5× vertical |
 | Swipe right on artwork | Previous track | same |
-| Pull down at top of playlist | Restore artwork | ≥ 80 dp of unconsumed downward scroll at the top |
-| Back | Restore artwork | — |
 
-Diagonal or short drags do nothing (tested). Playlist scrolling uses nested scroll, so dismissal
-only triggers once the list is at the top.
+Vertical, diagonal or short drags do nothing (tested). The former swipe-up (show playlist) and
+pull-down (hide playlist) gestures were removed.
 
-**Accessible alternatives:** the artwork exposes custom accessibility actions *Show playlist*,
-*Next track*, *Previous track*; the playlist exposes *Hide playlist*; each track exposes *Remove
-from playlist*. The seek bar supports `SetProgress`.
+**Accessible alternatives:** the artwork exposes custom accessibility actions *Next track* and
+*Previous track*; each playlist track exposes *Remove from playlist*. The seek bar supports
+`SetProgress`.
 
 ## Playlist
 
@@ -71,6 +69,7 @@ from playlist*. The seek bar supports `SetProgress`.
 * Track rows: small note icon + title (tag title, or filename without leading track number).
 * Current track: `#303030` background, semibold, waveform indicator at the right (white while
   playing, grey when paused).
+* Not reachable from the UI at present (no gesture or button); kept for a future entry point.
 * Opens scrolled to the current track. Tap plays; long-press ▸ *Remove from playlist*.
 
 ## Shuffle and repeat icons

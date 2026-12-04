@@ -47,7 +47,6 @@ class VolumeOverlayTest {
                     state = PreviewPlayerState,
                     actions = PlayerActions(onNext = { log += "next" }),
                     playlistVisible = playlist,
-                    onPlaylistVisibleChange = { playlist = it },
                     artworkContent = { m -> ArtworkPlaceholder(m) },
                     volumeOverlay = overlay,
                 )

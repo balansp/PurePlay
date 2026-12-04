@@ -8,7 +8,6 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -116,7 +115,6 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun PurePlayRoot(playerViewModel: PlayerViewModel) {
     var showBrowser by rememberSaveable { mutableStateOf(false) }
-    var playlistVisible by rememberSaveable { mutableStateOf(false) }
     var showDevices by rememberSaveable { mutableStateOf(false) }
     var showInfo by rememberSaveable { mutableStateOf(false) }
 
@@ -142,15 +140,13 @@ private fun PurePlayRoot(playerViewModel: PlayerViewModel) {
                 onQuery = vm::setQuery,
                 onAddRoot = { picker.launch(null) },
                 onAddToPlaylist = { vm.commit(playNow = false) { showBrowser = false } },
-                onPlayNow = { vm.commit(playNow = true) { showBrowser = false; playlistVisible = false } },
+                onPlayNow = { vm.commit(playNow = true) { showBrowser = false } },
                 onRequestCounts = vm::requestCounts,
                 onClearSelection = vm::clearSelection,
             ),
         )
         return
     }
-
-    BackHandler(enabled = playlistVisible) { playlistVisible = false }
 
     PlayerScreen(
         state = state,
@@ -159,8 +155,6 @@ private fun PurePlayRoot(playerViewModel: PlayerViewModel) {
             onDevices = { showDevices = true },
             onAudioInfo = { showInfo = true },
         ),
-        playlistVisible = playlistVisible,
-        onPlaylistVisibleChange = { playlistVisible = it },
         volumeOverlay = volumeOverlay,
     )
 

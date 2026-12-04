@@ -31,11 +31,11 @@ fun PlayerAndPlaylistSideBySide(state: PlayerUiState = PreviewPlayerState, volum
     PurePlayTheme {
         Row(Modifier.background(PureColors.Divider), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             Box(Modifier.width(390.dp)) {
-                PlayerScreen(state, PlayerActions(), playlistVisible = false, onPlaylistVisibleChange = {},
+                PlayerScreen(state, PlayerActions(), playlistVisible = false,
                     artworkContent = { m -> ArtworkPlaceholder(m) }, volumeOverlay = volumeOverlay)
             }
             Box(Modifier.width(390.dp)) {
-                PlayerScreen(state, PlayerActions(), playlistVisible = true, onPlaylistVisibleChange = {}, volumeOverlay = volumeOverlay)
+                PlayerScreen(state, PlayerActions(), playlistVisible = true, volumeOverlay = volumeOverlay)
             }
         }
     }
@@ -52,5 +52,5 @@ private fun PlayerAndPlaylistPreview() = PlayerAndPlaylistSideBySide()
 @Preview(name = "Empty player", widthDp = 390, heightDp = 844)
 @Composable
 private fun EmptyPlayerPreview() = PurePlayTheme {
-    Box(Modifier.fillMaxSize()) { PlayerScreen(PlayerUiState(), PlayerActions(), false, {}) }
+    Box(Modifier.fillMaxSize()) { PlayerScreen(PlayerUiState(), PlayerActions()) }
 }

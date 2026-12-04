@@ -24,15 +24,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -47,10 +41,7 @@ import com.pureplay.player.domain.playlist.PlaylistRow
 import com.pureplay.player.ui.theme.PureColors
 import com.pureplay.player.ui.theme.PureIcons
 
-/**
- * Hierarchical active playlist shown in place of the artwork. A downward drag that starts while
- * the list is scrolled to the top dismisses it (nested scroll, so normal scrolling is unaffected).
- */
+/** Hierarchical active playlist shown in place of the artwork. */
 @Composable
 fun PlaylistView(
     rows: List<PlaylistRow>,
@@ -58,55 +49,23 @@ fun PlaylistView(
     isPlaying: Boolean,
     onTrackClick: (String) -> Unit,
     onRemoveTrack: (String) -> Unit,
-    onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
-    val dismiss by rememberUpdatedState(onDismiss)
-    val threshold = with(LocalDensity.current) { 80.dp.toPx() }
 
     LaunchedEffect(Unit) {
         val idx = rows.indexOfFirst { it is PlaylistRow.TrackRow && it.track.id == currentTrackId }
         if (idx > 0) listState.scrollToItem((idx - 3).coerceAtLeast(0))
     }
 
-    val connection = remember {
-        object : NestedScrollConnection {
-            var pull = 0f
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y > 0 && !listState.canScrollBackward) {
-                    pull += available.y
-                    if (pull > threshold) { pull = 0f; dismiss() }
-                    return Offset(0f, available.y)
-                }
-                if (available.y <= 0) pull = 0f
-                return Offset.Zero
-            }
-            override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
-                pull = 0f
-                return androidx.compose.ui.unit.Velocity.Zero
-            }
-        }
-    }
-
     if (rows.isEmpty()) {
-        Box(modifier.semantics { customActions = listOf(CustomAccessibilityAction("Hide playlist") { dismiss(); true }) }
-            .nestedScroll(connection), contentAlignment = Alignment.Center) {
-            LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center) {
-                item {
-                    Text("Playlist is empty", color = PureColors.TextSecondary, fontSize = 15.sp, modifier = Modifier.fillMaxWidth().padding(24.dp))
-                }
-            }
+        Box(modifier, contentAlignment = Alignment.Center) {
+            Text("Playlist is empty", color = PureColors.TextSecondary, fontSize = 15.sp, modifier = Modifier.fillMaxWidth().padding(24.dp))
         }
         return
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier
-            .nestedScroll(connection)
-            .semantics { customActions = listOf(CustomAccessibilityAction("Hide playlist") { dismiss(); true }) },
-    ) {
+    LazyColumn(state = listState, modifier = modifier) {
         items(rows, key = { it.key }, contentType = { it::class }) { row ->
             when (row) {
                 is PlaylistRow.FolderHeader -> FolderHeaderRow(row)

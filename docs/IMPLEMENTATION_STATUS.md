@@ -37,7 +37,8 @@ physical device was available; no real receiver was contacted.
 | Feature | Status |
 |---|---|
 | Monochrome theme, main player layout, controls, 64 dp play button | Tested (Robolectric UI) |
-| Artwork gestures (up/left/right), playlist pull-down dismissal, accessible alternatives | Tested (Robolectric UI) |
+| Artwork gestures (left/right; vertical swipes ignored), accessible alternatives | Tested (Robolectric UI) |
+| Opening the playlist view from the UI | Removed (swipe-up/pull-down gestures dropped); no replacement yet |
 | Embedded artwork extraction (Coil + MediaMetadataRetriever) | Built, untested on device |
 | Hierarchical playlist, current-track highlight + indicator, auto-scroll, tap, remove | Tested |
 | Folder browser: navigation, counts, search, multi/recursive select, Add/Play now | Tested with in-memory tree; SAF provider untested on device |

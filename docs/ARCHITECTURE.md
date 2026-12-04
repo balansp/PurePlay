@@ -10,7 +10,7 @@ com.pureplay.player
 ├── MainActivity / PurePlayApp        Entry points; volume-key routing; Coil image loader
 ├── ui/
 │   ├── player/      PlayerScreen (stateless), PlayerViewModel, AudioInfoDialog, previews
-│   ├── playlist/    PlaylistView (hierarchical LazyColumn, pull-to-dismiss via nested scroll)
+│   ├── playlist/    PlaylistView (hierarchical LazyColumn; currently has no UI entry point)
 │   ├── folders/     FolderBrowserScreen + FolderBrowserViewModel
 │   ├── devices/     DeviceSelectorDialog + DevicesViewModel
 │   ├── components/  AudioLabels (formatting), EmbeddedArtwork (Coil fetcher), SampleLibrary

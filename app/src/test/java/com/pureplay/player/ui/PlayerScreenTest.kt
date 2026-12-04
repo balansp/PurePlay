@@ -16,7 +16,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -64,10 +63,9 @@ class PlayerScreenTest {
     private val log = mutableListOf<String>()
 
     /** Stateful harness mirroring what the ViewModel does for the controls under test. */
-    private fun launch(initial: PlayerUiState = PreviewPlayerState.copy(isPlaying = false)) {
+    private fun launch(initial: PlayerUiState = PreviewPlayerState.copy(isPlaying = false), playlistVisible: Boolean = false) {
         rule.setContent {
             var state by remember { mutableStateOf(initial) }
-            var playlist by remember { mutableStateOf(false) }
             PurePlayTheme {
                 PlayerScreen(
                     state = state,
@@ -83,8 +81,7 @@ class PlayerScreenTest {
                         onAudioInfo = { log += "info" },
                         onSeek = { log += "seek" },
                     ),
-                    playlistVisible = playlist,
-                    onPlaylistVisibleChange = { playlist = it },
+                    playlistVisible = playlistVisible,
                     artworkContent = { m -> ArtworkPlaceholder(m) },
                 )
             }
@@ -113,27 +110,14 @@ class PlayerScreenTest {
     }
 
     @Test
-    fun swipeUpShowsPlaylistAndSwipeDownRestoresArtwork() {
+    fun verticalSwipesOnArtworkDoNothing() {
         launch()
         rule.onNodeWithTag(PlayerTags.ARTWORK).performTouchInput { swipeUp() }
+        rule.onNodeWithTag(PlayerTags.ARTWORK).performTouchInput { swipeDown() }
         rule.waitForIdle()
-        rule.onNodeWithTag(PlayerTags.PLAYLIST).assertIsDisplayed()
-        // Stationary elements remain (title shows in both the info area and the playlist row).
-        assertEquals(2, rule.onAllNodesWithText("Pachai Nirame").fetchSemanticsNodes().size)
-        rule.onNodeWithTag(PlayerTags.PLAY_PAUSE).assertIsDisplayed()
-        // Auto-scrolled to the current track's album.
-        rule.onNodeWithText("2000 - Alaipayuthey").assertExists()
-        rule.onNodeWithContentDescription("Current track").assertExists()
-
-        // Downward drag scrolls back to the top, and continuing to pull at the top dismisses.
-        repeat(2) {
-            if (rule.onAllNodesWithTag(PlayerTags.PLAYLIST).fetchSemanticsNodes().isNotEmpty()) {
-                rule.onNodeWithTag(PlayerTags.PLAYLIST).performTouchInput { swipeDown(startY = top + 10f, endY = bottom - 10f) }
-                rule.waitForIdle()
-            }
-        }
         rule.onNodeWithTag(PlayerTags.PLAYLIST).assertDoesNotExist()
         rule.onNodeWithTag(PlayerTags.ARTWORK).assertIsDisplayed()
+        assertTrue(log.isEmpty())
     }
 
     @Test
@@ -147,11 +131,14 @@ class PlayerScreenTest {
     }
 
     @Test
-    fun tappingPlaylistTrackStartsIt() {
-        launch()
-        val actions = rule.onNodeWithTag(PlayerTags.ARTWORK).fetchSemanticsNode().config[SemanticsActions.CustomActions]
-        rule.runOnIdle { actions.first { it.label == "Show playlist" }.action() }
-        rule.waitForIdle()
+    fun playlistViewRendersHierarchyAndTappingTrackStartsIt() {
+        launch(playlistVisible = true)
+        rule.onNodeWithTag(PlayerTags.PLAYLIST).assertIsDisplayed()
+        // Stationary elements remain (title shows in both the info area and the playlist row).
+        assertEquals(2, rule.onAllNodesWithText("Pachai Nirame").fetchSemanticsNodes().size)
+        rule.onNodeWithTag(PlayerTags.PLAY_PAUSE).assertIsDisplayed()
+        rule.onNodeWithText("2000 - Alaipayuthey").assertExists()
+        rule.onNodeWithContentDescription("Current track").assertExists()
         rule.onNodeWithText("Kannalane").performClick()
         assertTrue(log.single().startsWith("track:") && log.single().contains("Kannalane"))
     }
@@ -207,7 +194,7 @@ class PlayerScreenTest {
             rule.onNodeWithContentDescription(it).assertExists()
         }
         rule.onNodeWithTag(PlayerTags.ARTWORK).assert(SemanticsMatcher("has gesture alternatives") { node ->
-            node.config.getOrNull(SemanticsActions.CustomActions)?.map { it.label }?.containsAll(listOf("Show playlist", "Next track", "Previous track")) == true
+            node.config.getOrNull(SemanticsActions.CustomActions)?.map { it.label }?.toSet() == setOf("Next track", "Previous track")
         })
         rule.onNodeWithTag(PlayerTags.SEEK_BAR).assert(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
         rule.onNodeWithTag(PlayerTags.SEEK_BAR).performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }

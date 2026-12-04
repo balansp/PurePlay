@@ -94,15 +94,14 @@ object PlayerTags {
 }
 
 /**
- * Main player. Only the artwork region swaps between artwork and playlist; header, track info,
- * seek bar and controls stay where they are.
+ * Main player. Only the artwork region can show the playlist (when [playlistVisible]); header,
+ * track info, seek bar and controls stay where they are. Artwork is the default.
  */
 @Composable
 fun PlayerScreen(
     state: PlayerUiState,
     actions: PlayerActions,
-    playlistVisible: Boolean,
-    onPlaylistVisibleChange: (Boolean) -> Unit,
+    playlistVisible: Boolean = false,
     modifier: Modifier = Modifier,
     artworkContent: (@Composable (Modifier) -> Unit)? = null,
     volumeOverlay: VolumeOverlayState = VolumeOverlayState(),
@@ -142,13 +141,12 @@ fun PlayerScreen(
                             isPlaying = state.isPlaying,
                             onTrackClick = actions.onTrackClick,
                             onRemoveTrack = actions.onRemoveTrack,
-                            onDismiss = { onPlaylistVisibleChange(false) },
                             modifier = Modifier.fillMaxSize().testTag(PlayerTags.PLAYLIST),
                         )
                     } else {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                             Box(Modifier.size(side)) {
-                                ArtworkArea(state, actions, onShowPlaylist = { onPlaylistVisibleChange(true) }, artworkContent)
+                                ArtworkArea(state, actions, artworkContent)
                             }
                         }
                     }
@@ -210,14 +208,12 @@ private fun Header(state: PlayerUiState, actions: PlayerActions) {
 private fun ArtworkArea(
     state: PlayerUiState,
     actions: PlayerActions,
-    onShowPlaylist: () -> Unit,
     artworkContent: (@Composable (Modifier) -> Unit)?,
 ) {
     val density = LocalDensity.current
     val threshold = with(density) { 72.dp.toPx() }
     val onNext by rememberUpdatedState(actions.onNext)
     val onPrevious by rememberUpdatedState(actions.onPrevious)
-    val showPlaylist by rememberUpdatedState(onShowPlaylist)
     Box(
         Modifier
             .fillMaxSize()
@@ -225,7 +221,6 @@ private fun ArtworkArea(
             .semantics {
                 contentDescription = "Album artwork"
                 customActions = listOf(
-                    CustomAccessibilityAction("Show playlist") { showPlaylist(); true },
                     CustomAccessibilityAction("Next track") { onNext(); true },
                     CustomAccessibilityAction("Previous track") { onPrevious(); true },
                 )
@@ -236,10 +231,9 @@ private fun ArtworkArea(
                     onDragStart = { total = Offset.Zero },
                     onDragEnd = {
                         val (dx, dy) = total
-                        // Direction must clearly dominate to avoid accidental track changes.
-                        when {
-                            abs(dx) > threshold && abs(dx) > abs(dy) * 1.5f -> if (dx < 0) onNext() else onPrevious()
-                            -dy > threshold && abs(dy) > abs(dx) * 1.5f -> showPlaylist()
+                        // Horizontal must clearly dominate to avoid accidental track changes.
+                        if (abs(dx) > threshold && abs(dx) > abs(dy) * 1.5f) {
+                            if (dx < 0) onNext() else onPrevious()
                         }
                     },
                     onDrag = { change, amount -> change.consume(); total += amount },
