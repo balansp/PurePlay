@@ -149,6 +149,13 @@ Each change shows a short toast with the mode name and is persisted.
 * Tap folder name ▸ navigate; checkbox ▸ select (folders are recursive); tap file ▸ select.
 * Bottom bar when something is selected: "N selected", **Add to playlist**, **Play now**.
 * Last location is restored on the next visit.
+* Each directory remembers its scroll position and the child last opened from it (folder opened, or
+  file row tapped), keyed by document URI. Returning (back, toolbar back, breadcrumb, or reopening the
+  browser from the player) restores the position and highlights that child with `#303030`, scrolling
+  it into view if needed. The highlight is independent of checkbox selection. The previous folder
+  stays on screen until the next one has loaded, then breadcrumb and contents switch together.
+* Ordering is natural (folders, then files) with the document URI as the final tie-breaker; it never
+  depends on selection, playback or recent use. List items are keyed by document URI.
 
 ## Device selector (dialog)
 

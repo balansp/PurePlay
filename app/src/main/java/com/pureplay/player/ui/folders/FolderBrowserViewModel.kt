@@ -31,6 +31,10 @@ data class FolderBrowserUiState(
     val loading: Boolean = false,
     val resolvingCount: Int? = null,
     val message: String? = null,
+    /** Stable id of the directory whose contents are shown (document URI; [ROOTS_KEY] for the roots list). */
+    val dirKey: String = ROOTS_KEY,
+    /** Child (URI) last opened from this directory: highlighted on return. Independent of [selected]. */
+    val highlighted: String? = null,
 ) {
     val visibleFolders: List<BrowserEntry> get() = if (query.isBlank()) folders else folders.filter { it.node.name.contains(query.trim(), ignoreCase = true) }
     val visibleFiles: List<BrowserEntry> get() = if (query.isBlank()) files else files.filter { it.node.name.contains(query.trim(), ignoreCase = true) }
@@ -44,7 +48,12 @@ data class FolderBrowserUiState(
     }
     /** Play all / Shuffle & play are possible when something is selected or the directory has content. */
     val canPlay: Boolean get() = resolvingCount == null && (selected.isNotEmpty() || allEntries.isNotEmpty())
+
+    companion object { const val ROOTS_KEY = "roots" }
 }
+
+/** Per-directory navigation memory: list position and the last opened child. */
+data class DirMemory(val index: Int = 0, val offset: Int = 0, val lastOpened: String? = null)
 
 @HiltViewModel
 class FolderBrowserViewModel @Inject constructor(
@@ -58,11 +67,27 @@ class FolderBrowserViewModel @Inject constructor(
     private val stack = ArrayList<FileNode>()
     private var listJob: Job? = null
     private var lastStartAt = 0L
+    /** Keyed by directory URI; survives navigation and closing the browser (activity-scoped VM). */
+    private val memory = HashMap<String, DirMemory>()
+
+    private fun keyOf(dir: FileNode?) = dir?.uri ?: FolderBrowserUiState.ROOTS_KEY
+    private fun remember(dir: String, f: (DirMemory) -> DirMemory) { memory[dir] = f(memory[dir] ?: DirMemory()) }
+
+    /** Latest list position of [dirKey] (reported by the screen only for the directory it shows). */
+    fun onScroll(dirKey: String, index: Int, offset: Int) = remember(dirKey) { it.copy(index = index, offset = offset) }
+
+    /** Saved position for [dirKey]; read once when that directory's list is first composed. */
+    fun scrollFor(dirKey: String): DirMemory = memory[dirKey] ?: DirMemory()
 
     init {
         viewModelScope.launch {
             val restored = runCatching { library.restoreLocation() }.getOrDefault(emptyList())
-            if (restored.isNotEmpty()) { stack.addAll(restored); load() } else showRoots()
+            if (restored.isNotEmpty()) {
+                stack.addAll(restored)
+                // Highlight the path that leads to the restored folder.
+                restored.forEachIndexed { i, node -> remember(keyOf(restored.getOrNull(i - 1))) { it.copy(lastOpened = node.uri) } }
+                load()
+            } else showRoots()
         }
     }
 
@@ -77,6 +102,7 @@ class FolderBrowserViewModel @Inject constructor(
 
     fun open(entry: BrowserEntry) {
         if (!entry.node.isDirectory) return
+        remember(keyOf(stack.lastOrNull())) { it.copy(lastOpened = entry.node.uri) }
         stack += entry.node
         _state.update { it.copy(query = "", selected = emptyMap()) }
         load()
@@ -100,6 +126,13 @@ class FolderBrowserViewModel @Inject constructor(
     }
 
     fun setQuery(q: String) = _state.update { it.copy(query = q) }
+
+    /** Row tap on a file: toggles its checkbox and remembers it as the last opened item here. */
+    fun tapFile(entry: BrowserEntry) {
+        remember(_state.value.dirKey) { it.copy(lastOpened = entry.node.uri) }
+        _state.update { it.copy(highlighted = entry.node.uri) }
+        toggle(entry)
+    }
 
     fun toggle(entry: BrowserEntry) = _state.update { s ->
         val key = entry.node.uri
@@ -183,7 +216,8 @@ class FolderBrowserViewModel @Inject constructor(
             _state.update { it.copy(loading = true) }
             val roots = runCatching { library.roots() }.getOrDefault(emptyList())
             _state.update {
-                it.copy(atRoots = true, breadcrumb = emptyList(), folders = roots.map { r -> BrowserEntry(r, listOf(r.name)) }, files = emptyList(), loading = false)
+                it.copy(atRoots = true, breadcrumb = emptyList(), folders = roots.map { r -> BrowserEntry(r, listOf(r.name)) }, files = emptyList(), loading = false,
+                    dirKey = FolderBrowserUiState.ROOTS_KEY, highlighted = memory[FolderBrowserUiState.ROOTS_KEY]?.lastOpened)
             }
             library.saveLocation(emptyList())
         }
@@ -193,16 +227,24 @@ class FolderBrowserViewModel @Inject constructor(
         listJob?.cancel()
         val snapshot = stack.toList()
         val names = snapshot.map { it.name }
+        val key = keyOf(snapshot.last())
         listJob = viewModelScope.launch {
-            _state.update { it.copy(loading = true, atRoots = false, breadcrumb = names) }
+            // The previous directory stays on screen until the new one is ready, then breadcrumb,
+            // contents and dirKey switch in one update (no stale rows under the new breadcrumb, and
+            // scroll restoration only ever sees complete contents).
+            _state.update { it.copy(loading = true) }
             val (dirs, files) = runCatching { library.list(snapshot.last()) }.getOrElse {
                 msg("Folder is no longer accessible"); emptyList<FileNode>() to emptyList()
             }
             _state.update {
                 it.copy(
+                    atRoots = false,
+                    breadcrumb = names,
                     folders = dirs.map { d -> BrowserEntry(d, names + d.name) },
                     files = files.map { f -> BrowserEntry(f, names) },
                     loading = false,
+                    dirKey = key,
+                    highlighted = memory[key]?.lastOpened,
                 )
             }
             library.saveLocation(snapshot)

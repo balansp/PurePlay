@@ -43,9 +43,10 @@ object FolderTraversal {
     /** Splits children into (directories, supported audio files), both naturally ordered. Hidden entries are skipped. */
     fun sortChildren(children: List<FileNode>): Pair<List<FileNode>, List<FileNode>> {
         val visible = children.filterNot { it.name.startsWith('.') }
-        val dirs = visible.filter { it.isDirectory }.sortedWith(compareBy(NaturalOrderComparator) { it.name })
-        val files = visible.filter { !it.isDirectory && AudioFormat.isSupportedFile(it.name) }
-            .sortedWith(compareBy(NaturalOrderComparator) { it.name })
+        // URI as final tie-breaker: identical names (possible on SAF) never swap between listings.
+        val order = compareBy<FileNode, String>(NaturalOrderComparator) { it.name }.thenBy { it.uri }
+        val dirs = visible.filter { it.isDirectory }.sortedWith(order)
+        val files = visible.filter { !it.isDirectory && AudioFormat.isSupportedFile(it.name) }.sortedWith(order)
         return dirs to files
     }
 }

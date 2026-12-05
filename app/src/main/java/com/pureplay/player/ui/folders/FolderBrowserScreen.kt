@@ -31,6 +31,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.selected
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +72,11 @@ data class FolderBrowserActions(
     val onToggleAll: () -> Unit = {},
     val onPlayAll: () -> Unit = {},
     val onShufflePlay: () -> Unit = {},
+    /** Row tap on a file (selects it and remembers it as last opened). */
+    val onTapFile: (BrowserEntry) -> Unit = onToggle,
+    /** Saved list position for a directory, and reports of the current one. */
+    val scrollFor: (String) -> DirMemory = { DirMemory() },
+    val onScroll: (dirKey: String, index: Int, offset: Int) -> Unit = { _, _, _ -> },
 )
 
 @Composable
@@ -113,7 +123,25 @@ fun FolderBrowserScreen(state: FolderBrowserUiState, actions: FolderBrowserActio
         }
 
         Box(Modifier.weight(1f)) {
-            LazyColumn(Modifier.fillMaxSize().testTag("browser_list")) {
+          // One list state per directory, created when that directory's contents are on screen
+          // (dirKey changes together with the contents), so the saved position applies on the first
+          // layout without a visible jump.
+          key(state.dirKey) {
+            val saved = remember { actions.scrollFor(state.dirKey) }
+            val listState = rememberLazyListState(saved.index, saved.offset)
+            val current by rememberUpdatedState(state)
+            LaunchedEffect(Unit) {
+                // Make the previously opened item visible if the restored position does not show it.
+                val target = current.highlighted
+                if (target != null) {
+                    val idx = (if (current.atRoots) 1 else 0) + (current.visibleFolders + current.visibleFiles).indexOfFirst { it.node.uri == target }
+                    val visible = listState.layoutInfo.visibleItemsInfo.filter { it.offset >= 0 && it.offset + it.size <= listState.layoutInfo.viewportEndOffset }.map { it.index }
+                    if (idx >= (if (current.atRoots) 1 else 0) && idx !in visible) listState.scrollToItem((idx - 2).coerceAtLeast(0))
+                }
+                snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                    .collect { (i, o) -> if (!current.loading && current.dirKey == state.dirKey) actions.onScroll(state.dirKey, i, o) }
+            }
+            LazyColumn(Modifier.fillMaxSize().testTag("browser_list"), state = listState) {
                 if (state.atRoots) {
                     item(key = "add_root") {
                         Row(
@@ -133,6 +161,7 @@ fun FolderBrowserScreen(state: FolderBrowserUiState, actions: FolderBrowserActio
                         entry = entry,
                         isFolder = true,
                         selected = entry.node.uri in state.selected,
+                        highlighted = entry.node.uri == state.highlighted,
                         counts = state.counts[entry.node.uri],
                         onClick = { actions.onOpen(entry) },
                         onToggle = { actions.onToggle(entry) },
@@ -143,8 +172,9 @@ fun FolderBrowserScreen(state: FolderBrowserUiState, actions: FolderBrowserActio
                         entry = entry,
                         isFolder = false,
                         selected = entry.node.uri in state.selected,
+                        highlighted = entry.node.uri == state.highlighted,
                         counts = null,
-                        onClick = { actions.onToggle(entry) },
+                        onClick = { actions.onTapFile(entry) },
                         onToggle = { actions.onToggle(entry) },
                     )
                 }
@@ -161,6 +191,7 @@ fun FolderBrowserScreen(state: FolderBrowserUiState, actions: FolderBrowserActio
                     }
                 }
             }
+          }
             if (state.loading || state.resolvingCount != null) {
                 Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator(color = PureColors.Active, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
@@ -288,11 +319,12 @@ private fun ActionButton(text: String, filled: Boolean, enabled: Boolean, onClic
 }
 
 @Composable
-private fun EntryRow(entry: BrowserEntry, isFolder: Boolean, selected: Boolean, counts: FolderCounts?, onClick: () -> Unit, onToggle: () -> Unit) {
+private fun EntryRow(entry: BrowserEntry, isFolder: Boolean, selected: Boolean, highlighted: Boolean = false, counts: FolderCounts?, onClick: () -> Unit, onToggle: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .background(if (selected) PureColors.NowPlaying else PureColors.Background)
+            .background(if (selected || highlighted) PureColors.NowPlaying else PureColors.Background)
+            .semantics { if (highlighted) this.selected = true }
             .clickable(onClickLabel = if (isFolder) "Open folder" else "Select file", onClick = onClick)
             .padding(end = 16.dp)
             .height(56.dp)

@@ -8,6 +8,14 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.semantics.getOrNull
+import org.junit.Assert.assertFalse
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
@@ -79,6 +87,8 @@ class FolderAndDeviceUiTest {
 
     private val transport = FakeTransport()
     private var closed = 0
+    /** false = browser closed (e.g. the user went back to the player). */
+    private var showBrowser by mutableStateOf(true)
 
     private fun browser(lib: FakeLibrary = FakeLibrary()): Pair<FolderBrowserViewModel, PlaybackController> {
         val controller = PlaybackController(CoroutineScope(SupervisorJob() + Dispatchers.Main), FakePersistence(), initialTransport = transport)
@@ -86,7 +96,7 @@ class FolderAndDeviceUiTest {
         val vm = FolderBrowserViewModel(lib, controller)
         rule.setContent {
             val s by vm.state.collectAsStateWithLifecycle()
-            PurePlayTheme {
+            if (showBrowser) PurePlayTheme {
                 FolderBrowserScreen(s, FolderBrowserActions(
                     onBack = { if (!vm.up()) closed++ },
                     onOpen = vm::open, onToggle = vm::toggle, onQuery = vm::setQuery,
@@ -94,6 +104,7 @@ class FolderAndDeviceUiTest {
                     onRequestCounts = vm::requestCounts, onClearSelection = vm::clearSelection,
                     onBreadcrumb = vm::navigateTo, onToggleAll = vm::toggleAll,
                     onPlayAll = { vm.playAll(false) { closed++ } }, onShufflePlay = { vm.playAll(true) { closed++ } },
+                    onTapFile = vm::tapFile, scrollFor = vm::scrollFor, onScroll = vm::onScroll,
                 ))
             }
         }
@@ -324,5 +335,120 @@ class FolderAndDeviceUiTest {
         rule.onNodeWithTag("play_all").performClick() // nothing selected: whole folder; revoked subfolder skipped
         rule.waitUntil(5_000) { closed == 1 }
         assertEquals(listOf("a"), c.state.value.queue.map { it.title })
+    }
+
+    // ---- Navigation state restoration ----
+
+    /** Directory whose children can change between listings (files added/removed). */
+    private class MutableDir(override val name: String, var kids: List<FileNode>, parent: String = "fake:/") : FileNode {
+        override val uri = parent.trimEnd('/') + "/" + name
+        override val isDirectory = true
+        override val sizeBytes: Long? = null
+        override suspend fun children() = kids
+    }
+
+    /** Songs/ARR/{Album 001..Album 300, Jeans/{Ennakea/{01 Ennakea.flac}, 01 Anbe Anbe.flac}}. */
+    private fun bigLibrary(): Pair<FakeLibrary, MutableDir> {
+        val jeans = FakeNode.dir("Jeans", FakeNode.dir("Ennakea", FakeNode.file("01 Ennakea.flac")), FakeNode.file("01 Anbe Anbe.flac"))
+        val albums = (1..300).map { FakeNode.dir("Album %03d".format(it), FakeNode.file("01 Song.flac")) }.shuffled(kotlin.random.Random(1))
+        val arr = MutableDir("ARR", (albums + jeans).map { n -> FakeNode.dir(n.name, *runBlocking { n.children() }.map { it as FakeNode }.toTypedArray()) }, "fake:/Songs")
+        val songs = object : FileNode {
+            override val name = "Songs"; override val uri = "fake:/Songs"; override val isDirectory = true; override val sizeBytes: Long? = null
+            override suspend fun children() = listOf<FileNode>(arr, FakeNode.dir("Other"))
+        }
+        return FakeLibrary(songs) to arr
+    }
+
+    private fun highlighted(tag: String) = rule.onNodeWithTag(tag).assertIsDisplayed().assertIsSelected()
+    private fun visibleNames() = rule.onAllNodes(hasTestTag("browser_list").let { androidx.compose.ui.test.hasAnyAncestor(it) } and
+        androidx.compose.ui.test.SemanticsMatcher("row") { n -> n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag)?.startsWith("folder:") == true })
+        .fetchSemanticsNodes().map { it.config[androidx.compose.ui.semantics.SemanticsProperties.TestTag].removePrefix("folder:") }
+
+    @Test
+    fun returningUpRestoresScrollHighlightsTheOpenedFolderAndKeepsOrder() {
+        val (vm, _) = browser(bigLibrary().first)
+        rule.onNodeWithText("Songs").performClick()
+        rule.onNodeWithText("ARR").performClick()
+        rule.onNodeWithTag("browser_list").performScrollToNode(hasText("Album 150"))
+        rule.waitForIdle()
+        val before = visibleNames()
+        val saved = vm.scrollFor(vm.state.value.dirKey)
+        assertTrue(saved.index > 100)
+        rule.onNodeWithText("Album 150").performClick()
+        rule.onNodeWithText("01 Song.flac").assertIsDisplayed()
+        rule.onNodeWithTag("browser_back").performClick()
+        rule.waitForIdle()
+        assertEquals(before, visibleNames()) // same position, same order
+        highlighted("folder:Album 150")
+        rule.onNodeWithTag("select:Album 150").assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Not selected"))
+        assertTrue(vm.state.value.selected.isEmpty())
+        // Back to Songs: ARR highlighted; back again to the roots list: Songs highlighted.
+        rule.onNodeWithTag("browser_back").performClick()
+        highlighted("folder:ARR")
+        rule.onNodeWithTag("browser_back").performClick()
+        highlighted("folder:Songs")
+    }
+
+    @Test
+    fun deepNavigationAndBreadcrumbsHighlightEachLevelAndScrollToIt() {
+        browser(bigLibrary().first)
+        rule.onNodeWithText("Songs").performClick()
+        rule.onNodeWithText("ARR").performClick()
+        rule.onNodeWithTag("browser_list").performScrollToNode(hasText("Jeans")) // last item, far down
+        rule.onNodeWithText("Jeans").performClick()
+        rule.onNodeWithText("Ennakea").performClick()
+        rule.onNodeWithText("01 Ennakea.flac").assertIsDisplayed()
+        rule.onNodeWithTag("browser_back").performClick()           // toolbar back
+        highlighted("folder:Ennakea")
+        rule.onNodeWithText("Ennakea").performClick()
+        rule.onNodeWithTag("crumb:1").performClick()                 // breadcrumb straight to ARR
+        rule.waitForIdle()
+        highlighted("folder:Jeans")
+        rule.onNodeWithTag("crumb:0").performClick()                 // and to Songs
+        highlighted("folder:ARR")
+        // ARR again: Jeans was already in view; also visible when position memory is missing.
+        rule.onNodeWithText("ARR").performClick()
+        highlighted("folder:Jeans")
+    }
+
+    @Test
+    fun stateSurvivesClosingTheBrowserAndDirectoryChanges() {
+        val (lib, arr) = bigLibrary()
+        val (vm, _) = browser(lib)
+        rule.onNodeWithText("Songs").performClick()
+        rule.onNodeWithText("ARR").performClick()
+        rule.onNodeWithTag("browser_list").performScrollToNode(hasText("Album 200"))
+        rule.onNodeWithText("Album 200").performClick()
+        rule.onNodeWithTag("browser_back").performClick()
+        rule.waitForIdle()
+        val before = visibleNames()
+        // Go to the player and come back.
+        showBrowser = false; rule.waitForIdle()
+        showBrowser = true; rule.waitForIdle()
+        assertEquals(before, visibleNames())
+        highlighted("folder:Album 200")
+        // Folders added and removed: natural order kept, highlight still visible.
+        arr.kids = arr.kids.filterNot { it.name == "Album 199" } + FakeNode.dir("Album 000") + FakeNode.dir("Album 1000")
+        vm.refresh(); rule.waitForIdle()
+        highlighted("folder:Album 200")
+        val names = visibleNames()
+        assertEquals(names.sortedWith(com.pureplay.player.domain.playlist.NaturalOrderComparator), names)
+        assertFalse("Album 199" in names)
+        // Checking another item does not move the highlight.
+        rule.onNodeWithTag("select:Album 201").performClick()
+        highlighted("folder:Album 200")
+    }
+
+    @Test
+    fun tappedFileIsRememberedAsLastOpenedItem() {
+        browser()
+        rule.onNodeWithText("Music").performClick()
+        rule.onNodeWithText("A.R. Rahman").performClick()
+        rule.onNodeWithText("1995 - Bombay").performClick()
+        rule.onNodeWithText("02 Uyire Uyire.flac").performClick()
+        rule.onNodeWithText("02 Uyire Uyire.flac").performClick() // unchecked again: still last opened
+        rule.onNodeWithTag("browser_back").performClick()
+        rule.onNodeWithText("1995 - Bombay").performClick()
+        highlighted("file:02 Uyire Uyire.flac")
     }
 }

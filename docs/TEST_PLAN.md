@@ -7,7 +7,7 @@ Run everything with:
 ```
 
 All automated tests run on the JVM (plain JUnit, kotlinx-coroutines-test, Turbine, Robolectric 4.16
-for Room/Compose). No emulator, device or real receiver is touched. **Last run: 270 tests, 0
+for Room/Compose). No emulator, device or real receiver is touched. **Last run: 274 tests, 0
 failures, 0 skipped.** The mock-receiver suite was re-run 10× and the HTTP suite 3× to check for
 flakiness (all passed after fixing the races described below).
 
@@ -27,7 +27,7 @@ flakiness (all passed after fixing the races described below).
 | `MediaHttpServerTest` (real sockets) | 13 | SHA-256 equality, full GET, ranges (open/suffix/clamped), reassembly hash, HEAD, 416 cases, DLNA headers, unauthorized tokens and traversal, revocation, non-LAN 403, concurrency + 503, interrupted clients, 256 MB sparse file |
 | `MockReceiverTest` (simulated AVR) | 40 | See below |
 | `PlayerScreenTest` (Robolectric Compose) | 16 | Main player, 64 dp button, gestures (left/right; vertical, short & diagonal ignored), playlist icon (48 dp, beside the folder icon), shuffle/repeat cycling, play/pause, error/empty states, accessibility actions, sound-mode row (48 dp, hidden for local playback, disabled while unknown/pending, no overlapping touch targets) and selector |
-| `FolderAndDeviceUiTest` (Robolectric Compose) | 13 | Folder navigation/counts/breadcrumb, clickable and deeply nested breadcrumbs, tri-state select all, Play all / Shuffle & play with and without selection, rapid presses, empty/unreadable folders, recursive selection → 9 tracks without duplicates, single file add, search, device selector, manual IP validation |
+| `FolderAndDeviceUiTest` (Robolectric Compose) | 17 | Per-directory scroll restoration (300+ folders) and last-opened highlighting via back, breadcrumbs and reopening, stable order across navigation and content changes, highlight independent of selection, Folder navigation/counts/breadcrumb, clickable and deeply nested breadcrumbs, tri-state select all, Play all / Shuffle & play with and without selection, rapid presses, empty/unreadable folders, recursive selection → 9 tracks without duplicates, single file add, search, device selector, manual IP validation |
 | `VolumeOverlayTest` (Robolectric Compose) | 7 | Overlay size, confirmed value / `--`, 2 s dismissal with timer reset, hide on disconnect, touch pass-through, Active Playlist positioning (8 dp, centred), progress over effective range and clamping |
 | `ActivePlaylistTest` (Robolectric Compose) | 6 | Hierarchy and summary, every status, shuffled history and actual next, tap keeps screen open, long-press removal confirmation, mini-player and back, 5,000-song list opened at the current song, indicators driven by the real controller incl. disconnection |
 | `ReceiverReconnectTest` (Robolectric + simulated AVR) | 7 | Auto-connect on load at last IP without side effects, IP change rediscovered by serial (impostor rejected), unavailable receiver retried with preference kept and no phone fallback, reconnection after loss without play/volume/sound-mode changes, switch to phone during an attempt wins and persists, switch back, single connection under repeated starts, DataStore persistence |
