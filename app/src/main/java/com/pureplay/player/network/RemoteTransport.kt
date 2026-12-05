@@ -52,6 +52,8 @@ class RemoteTransport(
     override val events: Flow<TransportEvent> = _events
 
     private var pollJob: Job? = null
+    /** Bumped whenever polling stops; results of polls started before that are stale and dropped. */
+    @Volatile private var pollGeneration = 0
     private var pendingHeosLoad: Pair<Track, String>? = null
     @Volatile private var lastPosition: Long = 0
     /**
@@ -178,24 +180,27 @@ class RemoteTransport(
     private fun startPolling() {
         if (kind != TransportKind.DLNA) return
         pollJob?.cancel()
+        val gen = ++pollGeneration
         pollJob = scope.launch {
             while (isActive) {
                 delay(pollIntervalMs)
-                pollOnce()
+                pollOnce(gen)
             }
         }
     }
 
-    private fun stopPolling() { pollJob?.cancel(); pollJob = null }
+    private fun stopPolling() { pollGeneration++; pollJob?.cancel(); pollJob = null }
 
-    private suspend fun pollOnce() {
-        (guard.execute(ReceiverCommand.QueryPosition) as? GuardResult.Ok)?.value?.let { v ->
+    private suspend fun pollOnce(gen: Int) {
+        // A query in flight when the user paused/stopped must not report the old PLAYING state.
+        (guard.execute(ReceiverCommand.QueryPosition) as? GuardResult.Ok)?.value?.takeIf { gen == pollGeneration }?.let { v ->
             val p = v as? PositionInfo ?: return@let
             p.relTimeMs?.let { lastPosition = it; furthestPosition = maxOf(furthestPosition, it) }
             p.durationMs?.takeIf { it > 0 }?.let { lastDuration = it }
             _events.emit(TransportEvent.Position(lastPosition, lastDuration))
         }
         val state = (guard.execute(ReceiverCommand.QueryTransportState) as? GuardResult.Ok)?.value as? String ?: return
+        if (gen != pollGeneration) return
         when (state) {
             "PLAYING" -> { wasPlaying = true; _events.emit(TransportEvent.Status(PlaybackStatus.PLAYING)) }
             "TRANSITIONING" -> _events.emit(TransportEvent.Status(PlaybackStatus.BUFFERING))

@@ -58,6 +58,9 @@ interface QueueDao {
     @Query("DELETE FROM queue")
     suspend fun clear()
 
+    @Query("DELETE FROM queue WHERE trackId = :trackId")
+    suspend fun delete(trackId: String)
+
     @Transaction
     suspend fun replace(items: List<QueueEntity>) {
         clear()

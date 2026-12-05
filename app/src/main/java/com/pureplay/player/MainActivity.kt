@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
@@ -195,15 +196,19 @@ private fun PurePlayRoot(playerViewModel: PlayerViewModel) {
         return
     }
 
-    PlayerScreen(
-        state = state,
-        actions = playerViewModel.actions.copy(
+    // Remembered: a new instance on every recomposition (each position tick) would defeat skipping.
+    val playerActions = remember(playerViewModel) {
+        playerViewModel.actions.copy(
             onFolders = { showBrowser = true },
             onPlaylist = { showPlaylist = true },
             onDevices = { showDevices = true },
             onAudioInfo = { showInfo = true },
             onSoundMode = { showSoundModes = true },
-        ),
+        )
+    }
+    PlayerScreen(
+        state = state,
+        actions = playerActions,
         volumeOverlay = volumeOverlay,
     )
 

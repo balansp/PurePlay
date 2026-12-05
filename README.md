@@ -15,6 +15,7 @@ it natively. No transcoding, resampling, normalisation, DSP, Bluetooth or cloud.
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Packages, data flow, transports, decisions |
 | [docs/UI_SPECIFICATION.md](docs/UI_SPECIFICATION.md) | Screens, gestures, colours, icons, accessibility |
+| [docs/PERFORMANCE_REPORT.md](docs/PERFORMANCE_REPORT.md) | Performance audit, benchmarks and optimizations |
 | [docs/HEOS_PROTOCOL.md](docs/HEOS_PROTOCOL.md) | HEOS CLI / DLNA / Denon control usage and limitations |
 | [docs/SAFETY.md](docs/SAFETY.md) | ReceiverSafetyGuard rules and receiver-protection policy |
 | [docs/TEST_PLAN.md](docs/TEST_PLAN.md) | Automated test inventory and the physical AVR checklist |
@@ -105,5 +106,5 @@ increases volume automatically.
 ## Status
 
 Built and tested in this environment (see [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md)):
-282 automated tests pass; debug APK 41.6 MB (unminified, debuggable); release APK 4.36 MB (R8).
+290 automated tests pass; debug APK 41.6 MB (unminified, debuggable); release APK 4.36 MB (R8).
 **Nothing has been verified against a physical AVR-X1800H or on a physical Android device yet.**

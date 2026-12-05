@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -387,5 +388,20 @@ class PlayerScreenTest {
         rule.onNodeWithText("$name — ✕").assertIsDisplayed()
         ui = label(ConnectionState.DISCONNECTED, null)
         rule.onNodeWithText("This Phone").assertIsDisplayed()
+    }
+
+    @Test
+    fun positionTicksDoNotRecomposeArtworkOrTrackInfo() {
+        var state by mutableStateOf(PreviewPlayerState)
+        var artworkCompositions = 0
+        val actions = PlayerActions()
+        val art: @androidx.compose.runtime.Composable (androidx.compose.ui.Modifier) -> Unit = { m -> artworkCompositions++; ArtworkPlaceholder(m) }
+        rule.setContent { PurePlayTheme { PlayerScreen(state, actions, artworkContent = art) } }
+        rule.waitForIdle()
+        val before = artworkCompositions
+        repeat(30) { i -> state = state.copy(positionMs = 1_000L * i); rule.waitForIdle() }
+        java.io.File("build/perf").apply { mkdirs() }.resolve("results.txt").appendText("compose.artwork_recompositions_per_30_ticks\t${artworkCompositions - before}\n")
+        rule.onNodeWithTag(PlayerTags.ELAPSED).assertTextEquals("0:29") // the seek bar still follows
+        assertEquals(0, artworkCompositions - before)
     }
 }

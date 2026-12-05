@@ -116,7 +116,12 @@ fun PlayerScreen(
             .safeDrawingPadding()
             .padding(horizontal = 16.dp),
     ) {
-        Header(state, actions)
+        // Position ticks (2/s locally, 1/s on the receiver) only concern the seek bar. Everything else
+        // gets an instance that changes only when something other than the position changes, so the
+        // artwork, header, track info and controls are skipped on ticks.
+        val tickFree = state.copy(positionMs = 0)
+        val stable = remember(tickFree) { tickFree }
+        Header(stable, actions)
         // Three sections: fixed header, flexible artwork region, bottom-anchored info/seek/controls.
         // The region takes all remaining height; the largest square that fits is centred in it by
         // weighted spacers. Short screens lose the spacers first, then artwork size.
@@ -132,7 +137,7 @@ fun PlayerScreen(
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Spacer(Modifier.weight(1f))
                 Box(Modifier.size(side)) {
-                    ArtworkArea(state, actions, artworkContent)
+                    ArtworkArea(stable, actions, artworkContent)
                 }
                 Spacer(Modifier.weight(1f))
             }
@@ -146,9 +151,9 @@ fun PlayerScreen(
                 VolumeOverlay(volumeOverlay, Modifier.padding(end = 8.dp))
             }
         }
-        TrackInfo(state, actions)
+        TrackInfo(stable, actions)
         SeekBar(state, actions.onSeek)
-        Controls(state, actions)
+        Controls(stable, actions)
         // 24 dp above the navigation inset (already applied once by safeDrawingPadding).
         Spacer(Modifier.height(24.dp))
     }

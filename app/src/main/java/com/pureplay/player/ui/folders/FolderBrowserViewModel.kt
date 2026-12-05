@@ -69,6 +69,10 @@ class FolderBrowserViewModel @Inject constructor(
     private var lastStartAt = 0L
     /** Keyed by directory URI; survives navigation and closing the browser (activity-scoped VM). */
     private val memory = HashMap<String, DirMemory>()
+    /** Recently listed directories (LRU): revisits render instantly, then the SAF listing revalidates. */
+    private val listings = object : LinkedHashMap<String, Pair<List<FileNode>, List<FileNode>>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<List<FileNode>, List<FileNode>>>) = size > LISTING_CACHE_SIZE
+    }
 
     private fun keyOf(dir: FileNode?) = dir?.uri ?: FolderBrowserUiState.ROOTS_KEY
     private fun remember(dir: String, f: (DirMemory) -> DirMemory) { memory[dir] = f(memory[dir] ?: DirMemory()) }
@@ -231,25 +235,41 @@ class FolderBrowserViewModel @Inject constructor(
         listJob = viewModelScope.launch {
             // The previous directory stays on screen until the new one is ready, then breadcrumb,
             // contents and dirKey switch in one update (no stale rows under the new breadcrumb, and
-            // scroll restoration only ever sees complete contents).
-            _state.update { it.copy(loading = true) }
-            val (dirs, files) = runCatching { library.list(snapshot.last()) }.getOrElse {
-                msg("Folder is no longer accessible"); emptyList<FileNode>() to emptyList()
-            }
-            _state.update {
+            // scroll restoration only ever sees complete contents). A cached listing is shown at once
+            // and replaced only if the fresh listing differs (rows are keyed by URI: no jump).
+            fun show(dirs: List<FileNode>, files: List<FileNode>, loading: Boolean) = _state.update {
                 it.copy(
                     atRoots = false,
                     breadcrumb = names,
                     folders = dirs.map { d -> BrowserEntry(d, names + d.name) },
                     files = files.map { f -> BrowserEntry(f, names) },
-                    loading = false,
+                    loading = loading,
                     dirKey = key,
                     highlighted = memory[key]?.lastOpened,
                 )
             }
+            val cached = listings[key]
+            if (cached != null) show(cached.first, cached.second, loading = false) else _state.update { it.copy(loading = true) }
+            val fresh = runCatching { library.list(snapshot.last()) }.getOrElse {
+                listings.remove(key)
+                msg("Folder is no longer accessible"); emptyList<FileNode>() to emptyList()
+            }
+            if (fresh.first.isNotEmpty() || fresh.second.isNotEmpty()) listings[key] = fresh
+            if (cached != null && sameListing(cached, fresh)) {
+                library.saveLocation(snapshot); return@launch
+            }
+            show(fresh.first, fresh.second, loading = false)
             library.saveLocation(snapshot)
         }
     }
 
-    private companion object { const val REPEAT_GUARD_MS = 1_000L }
+    private fun sameListing(a: Pair<List<FileNode>, List<FileNode>>, b: Pair<List<FileNode>, List<FileNode>>): Boolean {
+        fun ids(l: List<FileNode>) = l.map { it.uri to it.name }
+        return ids(a.first) == ids(b.first) && ids(a.second) == ids(b.second)
+    }
+
+    private companion object {
+        const val REPEAT_GUARD_MS = 1_000L
+        const val LISTING_CACHE_SIZE = 64
+    }
 }

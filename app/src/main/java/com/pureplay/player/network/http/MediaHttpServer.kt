@@ -70,7 +70,6 @@ class MediaHttpServer(
         acceptThread = null
     }
 
-    /** Registers [source] and returns the URL path (e.g. "/media/AbC...xyz.flac"). */
     /** Registers [source] under [prefix] ([MEDIA_PREFIX] or [ARTWORK_PREFIX]); returns the URL path. */
     fun register(source: MediaSource, extension: String, prefix: String = MEDIA_PREFIX): String {
         require(prefix == MEDIA_PREFIX || prefix == ARTWORK_PREFIX)
@@ -83,7 +82,10 @@ class MediaHttpServer(
         return "$prefix$key"
     }
 
-    fun unregister(path: String) { sources.remove(path.removePrefix(MEDIA_PREFIX).removePrefix(ARTWORK_PREFIX)) }
+    fun unregister(path: String) {
+        val key = path.removePrefix(if (path.startsWith(ARTWORK_PREFIX)) ARTWORK_PREFIX else MEDIA_PREFIX)
+        sources.remove(key); prefixes.remove(key)
+    }
     fun clear() { sources.clear(); prefixes.clear() }
     val registeredCount: Int get() = sources.size
 

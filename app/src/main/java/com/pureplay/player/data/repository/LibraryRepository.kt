@@ -35,6 +35,8 @@ interface LibrarySource {
     suspend fun restoreLocation(): List<FileNode>
 }
 
+private const val COUNT_CACHE_SIZE = 2_000
+
 @Singleton
 class LibraryRepository @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -42,7 +44,8 @@ class LibraryRepository @Inject constructor(
     private val settings: com.pureplay.player.data.preferences.SettingsRepository,
 ) : LibrarySource {
     private val resolver get() = context.contentResolver
-    private val countCache = HashMap<String, FolderCounts>()
+    /** Bounded: browsing a huge library must not grow this without limit. */
+    private val countCache = android.util.LruCache<String, FolderCounts>(COUNT_CACHE_SIZE)
 
     /** User-authorised roots (persisted SAF tree grants). Works for internal storage and SD cards. */
     override suspend fun roots(): List<FileNode> = withContext(Dispatchers.IO) {
@@ -86,14 +89,14 @@ class LibraryRepository @Inject constructor(
 
     /** Immediate child folder and song counts (not recursive, to stay fast on large libraries). */
     override suspend fun counts(dir: FileNode): FolderCounts = withContext(Dispatchers.IO) {
-        synchronized(countCache) { countCache[dir.uri] }?.let { return@withContext it }
+        countCache[dir.uri]?.let { return@withContext it }
         val children = dir.children()
         val c = FolderCounts(children.count { it.isDirectory && !it.name.startsWith('.') }, children.count { !it.isDirectory && AudioFormat.isSupportedFile(it.name) })
-        synchronized(countCache) { countCache[dir.uri] = c }
+        countCache.put(dir.uri, c)
         c
     }
 
-    fun invalidateCounts() = synchronized(countCache) { countCache.clear() }
+    fun invalidateCounts() = countCache.evictAll()
 
     /**
      * Expands selections into tracks: nested selections are dropped, folders are walked

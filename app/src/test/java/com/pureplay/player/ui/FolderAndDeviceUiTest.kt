@@ -61,8 +61,12 @@ import org.robolectric.annotation.Config
 /** Library backed by an in-memory tree (no SAF). */
 class FakeLibrary(private val root: com.pureplay.player.domain.playlist.FileNode = FakeNode.rahmanLibrary()) : LibrarySource {
     var saved: List<String> = emptyList()
+    @Volatile var listGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    @Volatile var listCalls = 0
     override suspend fun roots(): List<FileNode> = listOf(root)
-    override suspend fun list(dir: FileNode) = FolderTraversal.sortChildren(dir.children())
+    override suspend fun list(dir: FileNode): Pair<List<FileNode>, List<FileNode>> {
+        listCalls++; listGate?.await(); return FolderTraversal.sortChildren(dir.children())
+    }
     override suspend fun counts(dir: FileNode): FolderCounts {
         val (d, f) = FolderTraversal.sortChildren(dir.children()); return FolderCounts(d.size, f.size)
     }
@@ -450,5 +454,25 @@ class FolderAndDeviceUiTest {
         rule.onNodeWithTag("browser_back").performClick()
         rule.onNodeWithText("1995 - Bombay").performClick()
         highlighted("file:02 Uyire Uyire.flac")
+    }
+
+    @Test
+    fun revisitedFolderRendersFromCacheWhileTheStorageListingRevalidates() {
+        val lib = FakeLibrary()
+        browser(lib)
+        rule.onNodeWithText("Music").performClick()
+        rule.onNodeWithText("A.R. Rahman").performClick()
+        rule.onNodeWithText("1995 - Bombay").performClick()
+        rule.onNodeWithText("01 Kannalane.flac").assertIsDisplayed()
+        // Storage is slow now: going back must not wait for it (no spinner, rows shown immediately).
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        lib.listGate = gate
+        val before = lib.listCalls
+        rule.onNodeWithTag("browser_back").performClick()
+        rule.onNodeWithText("2000 - Alaipayuthey").assertIsDisplayed()
+        highlighted("folder:1995 - Bombay")
+        assertEquals(before + 1, lib.listCalls) // still revalidated
+        gate.complete(Unit); rule.waitForIdle()
+        rule.onNodeWithText("1992 - Roja").assertIsDisplayed()
     }
 }
