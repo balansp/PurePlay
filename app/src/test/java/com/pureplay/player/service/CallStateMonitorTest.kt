@@ -3,6 +3,7 @@ package com.pureplay.player.service
 import android.Manifest
 import android.app.Application
 import android.telephony.SubscriptionManager
+import android.media.AudioManager
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import androidx.test.core.app.ApplicationProvider
@@ -87,6 +88,81 @@ class CallStateMonitorTest {
         seen.clear()
         set(tm, TelephonyManager.CALL_STATE_OFFHOOK)
         set(tm, TelephonyManager.CALL_STATE_IDLE)
+        assertEquals(listOf(true, false), seen)
+    }
+
+    // ---- VoIP: audio mode and audio focus ----
+
+    private val audio get() = app.getSystemService(AudioManager::class.java)
+    private fun mode(m: Int) { audio.mode = m; ShadowLooper.idleMainLooper() }
+    private fun focus(change: Int) {
+        shadowOf(audio).lastAudioFocusRequest!!.listener.onAudioFocusChange(change)
+        ShadowLooper.idleMainLooper()
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun `voip calls via communication mode work without phone permission, ringtone too`() {
+        mode(AudioManager.MODE_NORMAL)
+        val seen = mutableListOf<Boolean>()
+        assertFalse(CallStateMonitor(app) { seen += it }.start()) // telephony not registered (denied)
+        mode(AudioManager.MODE_RINGTONE)          // incoming (apps that use the ringtone mode)
+        mode(AudioManager.MODE_IN_COMMUNICATION)  // WhatsApp/Teams/Meet call live: no duplicate
+        mode(AudioManager.MODE_NORMAL)            // ended
+        mode(AudioManager.MODE_IN_COMMUNICATION)  // outgoing VoIP
+        mode(AudioManager.MODE_NORMAL)
+        assertEquals(listOf(true, false, true, false), seen)
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun `focus is held only for receiver playback, transient loss interrupts, ducking does not`() {
+        mode(AudioManager.MODE_NORMAL)
+        val seen = mutableListOf<Boolean>()
+        val m = CallStateMonitor(app) { seen += it }
+        m.start()
+        assertEquals(null, shadowOf(audio).lastAudioFocusRequest)  // nothing requested while not on the receiver
+        m.setRemotePlaying(true)
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)     // notification sound
+        focus(AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(seen.isEmpty())
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)              // WhatsApp ringing
+        m.setRemotePlaying(false)                                  // PurePlay paused: focus kept until GAIN
+        assertEquals(null, shadowOf(audio).lastAbandonedAudioFocusRequest)
+        focus(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals(listOf(true, false), seen)
+        assertTrue(shadowOf(audio).lastAbandonedAudioFocusRequest != null) // released afterwards
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun `overlapping cellular, mode and focus interruptions resume only after all end`() {
+        mode(AudioManager.MODE_NORMAL)
+        shadowOf(app).grantPermissions(Manifest.permission.READ_PHONE_STATE)
+        val seen = mutableListOf<Boolean>()
+        val m = CallStateMonitor(app) { seen += it }
+        m.start(); m.setRemotePlaying(true); seen.clear()
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)            // VoIP rings
+        mode(AudioManager.MODE_IN_COMMUNICATION)                 // answered
+        focus(AudioManager.AUDIOFOCUS_GAIN)                      // focus back while the call is still live
+        set(tm, TelephonyManager.CALL_STATE_RINGING)             // cellular call waiting
+        mode(AudioManager.MODE_NORMAL)                           // VoIP call ends
+        assertEquals(listOf(true), seen)
+        set(tm, TelephonyManager.CALL_STATE_IDLE)                // cellular rejected
+        assertEquals(listOf(true, false), seen)
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun `permanent focus loss during an interruption drops the resume`() {
+        mode(AudioManager.MODE_NORMAL)
+        var dropped = 0
+        val seen = mutableListOf<Boolean>()
+        val m = CallStateMonitor(app, onPermanentFocusLoss = { dropped++ }) { seen += it }
+        m.start(); m.setRemotePlaying(true)
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        focus(AudioManager.AUDIOFOCUS_LOSS)                      // another media app took over
+        assertEquals(1, dropped)
         assertEquals(listOf(true, false), seen)
     }
 }

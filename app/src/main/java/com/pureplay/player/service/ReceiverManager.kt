@@ -88,7 +88,10 @@ class ReceiverManager @Inject constructor(
     private val _state = MutableStateFlow(ReceiverState())
 
     /** Pauses/resumes around phone calls for every transport; lives as long as the app process. */
-    private val callMonitor = CallStateMonitor(context) { active -> scope.launch { controller.onCallStateChanged(active) } }
+    private val callMonitor = CallStateMonitor(
+        context,
+        onPermanentFocusLoss = { scope.launch { controller.cancelInterruptionResume("another app took audio focus") } },
+    ) { active -> scope.launch { controller.onCallStateChanged(active) } }
 
     /** Call after READ_PHONE_STATE is granted (Android 12+). */
     fun startCallMonitoring() = callMonitor.start()
@@ -128,7 +131,8 @@ class ReceiverManager @Inject constructor(
         scope.launch {
             controller.state
                 .map { it.playback.transport != TransportKind.LOCAL && it.playback.isPlaying }
-                .collect { locks.update(it) }
+                .distinctUntilChanged()
+                .collect { locks.update(it); callMonitor.setRemotePlaying(it) }
         }
     }
 

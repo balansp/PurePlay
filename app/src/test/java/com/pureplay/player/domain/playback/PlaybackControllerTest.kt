@@ -625,4 +625,17 @@ class PlaybackControllerTest {
         c.onCallStateChanged(false)
         assertEquals(listOf("pause", "play"), t.calls)
     }
+
+    @Test
+    fun `cancelled interruption resume is never resumed`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = playing()
+        c.onCallStateChanged(true)
+        c.cancelInterruptionResume("another app took audio focus")
+        c.onCallStateChanged(false)
+        assertEquals(listOf("pause"), t.calls)
+        // The next interruption works normally.
+        c.togglePlayPause(); t.calls.clear()
+        c.onCallStateChanged(true); c.onCallStateChanged(false)
+        assertEquals(listOf("pause", "play"), t.calls)
+    }
 }

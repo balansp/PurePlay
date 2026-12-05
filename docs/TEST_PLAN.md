@@ -7,7 +7,7 @@ Run everything with:
 ```
 
 All automated tests run on the JVM (plain JUnit, kotlinx-coroutines-test, Turbine, Robolectric 4.16
-for Room/Compose). No emulator, device or real receiver is touched. **Last run: 277 tests, 0
+for Room/Compose). No emulator, device or real receiver is touched. **Last run: 282 tests, 0
 failures, 0 skipped.** The mock-receiver suite was re-run 10× and the HTTP suite 3× to check for
 flakiness (all passed after fixing the races described below).
 
@@ -31,7 +31,7 @@ flakiness (all passed after fixing the races described below).
 | `VolumeOverlayTest` (Robolectric Compose) | 7 | Overlay size, confirmed value / `--`, 2 s dismissal with timer reset, hide on disconnect, touch pass-through, Active Playlist positioning (8 dp, centred), progress over effective range and clamping |
 | `ActivePlaylistTest` (Robolectric Compose) | 6 | Hierarchy and summary, every status, shuffled history and actual next, tap keeps screen open, long-press removal confirmation, mini-player and back, 5,000-song list opened at the current song, indicators driven by the real controller incl. disconnection |
 | `ReceiverReconnectTest` (Robolectric + simulated AVR) | 7 | Auto-connect on load at last IP without side effects, IP change rediscovered by serial (impostor rejected), unavailable receiver retried with preference kept and no phone fallback, reconnection after loss without play/volume/sound-mode changes, switch to phone during an attempt wins and persists, switch back, single connection under repeated starts, DataStore persistence |
-| `CallStateMonitorTest` (Robolectric) | 4 | Android 12+ TelephonyCallback with READ_PHONE_STATE (denial degrades), callbacks held strongly, dual-SIM combination, Android 10 PhoneStateListener; one report per call start/end |
+| `CallStateMonitorTest` (Robolectric) | 8 | Cellular (Android 12+/10, permission denial, strong references, dual SIM), VoIP via audio mode without permission, focus held only for receiver playback, transient loss interrupts / ducking ignored, overlapping cellular+mode+focus, permanent focus loss drops resume |
 | `ReconnectLoopTest` | 2 | Backoff 2/5/10/20/30/30 s, immediate retry on network return, no attempts offline, single flight, cancel |
 | `ScreenshotTest` | 5 | Renders `docs/screenshots/player_and_playlist.png`, `active_playlist_shuffled.png`, `volume_overlay.png`, `file_explorer.png` and `sound_mode.png` |
 
@@ -166,6 +166,9 @@ hang-up `IDLE`, `resume -> …`, `resume acknowledged`, or `resume: not eligible
 - [ ] Screen locked / app in background: same behaviour.
 - [ ] Pause manually during a call: stays paused afterwards. Change track or output during a call: no resume.
 - [ ] Receiver switched off during a call: no resume, no reconnect for it; volume and sound mode unchanged.
+- [ ] WhatsApp voice and video, incoming (ringing, answered, rejected, missed) and outgoing, on Denon and on the phone; log shows `audio mode -> IN_COMMUNICATION` and/or `audio focus -> LOSS_TRANSIENT`.
+- [ ] Telegram, Signal, Teams, Meet calls; a notification sound or navigation prompt does **not** pause (`LOSS_TRANSIENT_CAN_DUCK` ignored).
+- [ ] VoIP call overlapping a cellular call: resumes only after both end.
 - [ ] READ_PHONE_STATE denied: Denon playback is not paused for calls; local playback still pauses via audio focus.
 
 ### Sound mode (AVR-X1800H, physical verification required)

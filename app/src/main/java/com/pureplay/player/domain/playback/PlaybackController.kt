@@ -402,7 +402,12 @@ class PlaybackController(
         }
     }
 
-    private fun callLog(msg: String) { runCatching { android.util.Log.d(CallStateMonitorTag, msg) } }
+    /** The interruption can no longer end in a resume (e.g. another app took audio focus for good). */
+    suspend fun cancelInterruptionResume(reason: String) = op {
+        if (callPause != null) { callPause = null; callLog("resume: not eligible ($reason)") }
+    }
+
+        private fun callLog(msg: String) { runCatching { android.util.Log.d(CallStateMonitorTag, msg) } }
 
     suspend fun persistNow() {
         val pb = _state.value.playback

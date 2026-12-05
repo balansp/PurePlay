@@ -119,6 +119,19 @@ ignored; calls on any SIM count (one listener per active subscription). A pause 
 first connects; if denied, local playback still pauses/resumes via ExoPlayer audio focus and receiver
 playback is simply not paused for calls. No call log, contacts or phone numbers are accessed.
 
+### VoIP calls (WhatsApp, Telegram, Signal, Teams, Meet, …)
+
+Handled by the same interruption state as cellular calls (pause when the first source starts,
+resume when the last one ends, same resume conditions):
+
+* **Audio mode** (Android 12+, no permission): any mode other than NORMAL — IN_COMMUNICATION (live
+  VoIP call), IN_CALL, RINGTONE, call screening — counts as a call.
+* **Audio focus** (receiver playback only): while the receiver plays, PurePlay holds media audio
+  focus (the playback foreground service makes this allowed) so it sees VoIP apps taking focus.
+  LOSS_TRANSIENT interrupts until GAIN; LOSS_TRANSIENT_CAN_DUCK (notifications, navigation) is
+  ignored; a permanent LOSS drops the pending resume. Local playback keeps ExoPlayer's own focus
+  handling. No notification access, accessibility service, messages, contacts or numbers are used.
+
 ## Required precautions for the first physical tests
 
 1. On the AVR set **Setup ▸ Audio ▸ Volume ▸ Limit** to a conservative value (e.g. 60 = −20 dB).
