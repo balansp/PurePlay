@@ -115,7 +115,7 @@ call ends — answered, rejected or missed (IDLE) — it resumes with the normal
 
 It never reconnects or powers on a receiver for this, never sends volume or sound-mode commands and
 never reloads the stream. Repeated events (RINGING→OFFHOOK, call waiting, duplicate IDLE) are
-ignored. Only the call *state* is read: Android 12+ needs READ_PHONE_STATE, requested once a receiver
+ignored; calls on any SIM count (one listener per active subscription). A pause refused transiently by the receiver is retried twice. Only the call *state* is read: Android 12+ needs READ_PHONE_STATE, requested once a receiver
 first connects; if denied, local playback still pauses/resumes via ExoPlayer audio focus and receiver
 playback is simply not paused for calls. No call log, contacts or phone numbers are accessed.
 

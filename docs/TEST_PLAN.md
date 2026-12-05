@@ -7,7 +7,7 @@ Run everything with:
 ```
 
 All automated tests run on the JVM (plain JUnit, kotlinx-coroutines-test, Turbine, Robolectric 4.16
-for Room/Compose). No emulator, device or real receiver is touched. **Last run: 274 tests, 0
+for Room/Compose). No emulator, device or real receiver is touched. **Last run: 277 tests, 0
 failures, 0 skipped.** The mock-receiver suite was re-run 10× and the HTTP suite 3× to check for
 flakiness (all passed after fixing the races described below).
 
@@ -31,7 +31,7 @@ flakiness (all passed after fixing the races described below).
 | `VolumeOverlayTest` (Robolectric Compose) | 7 | Overlay size, confirmed value / `--`, 2 s dismissal with timer reset, hide on disconnect, touch pass-through, Active Playlist positioning (8 dp, centred), progress over effective range and clamping |
 | `ActivePlaylistTest` (Robolectric Compose) | 6 | Hierarchy and summary, every status, shuffled history and actual next, tap keeps screen open, long-press removal confirmation, mini-player and back, 5,000-song list opened at the current song, indicators driven by the real controller incl. disconnection |
 | `ReceiverReconnectTest` (Robolectric + simulated AVR) | 7 | Auto-connect on load at last IP without side effects, IP change rediscovered by serial (impostor rejected), unavailable receiver retried with preference kept and no phone fallback, reconnection after loss without play/volume/sound-mode changes, switch to phone during an attempt wins and persists, switch back, single connection under repeated starts, DataStore persistence |
-| `CallStateMonitorTest` (Robolectric) | 2 | Android 12+ TelephonyCallback with READ_PHONE_STATE (denial degrades), Android 10 PhoneStateListener; RINGING/OFFHOOK/IDLE mapping |
+| `CallStateMonitorTest` (Robolectric) | 4 | Android 12+ TelephonyCallback with READ_PHONE_STATE (denial degrades), callbacks held strongly, dual-SIM combination, Android 10 PhoneStateListener; one report per call start/end |
 | `ReconnectLoopTest` | 2 | Backoff 2/5/10/20/30/30 s, immediate retry on network return, no attempts offline, single flight, cancel |
 | `ScreenshotTest` | 5 | Renders `docs/screenshots/player_and_playlist.png`, `active_playlist_shuffled.png`, `volume_overlay.png`, `file_explorer.png` and `sound_mode.png` |
 
@@ -79,6 +79,10 @@ end-to-end path (SAF-like file → `MediaHttpServer` → renderer) is verified b
 4. Natural track ends were classified as early stops when the renderer reported position 0 after
    stopping, so no completion was recorded and playback did not auto-advance. Completion is now
    judged on the furthest position reached.
+5. Phone calls never paused playback on the device: the TelephonyCallback was registered with no
+   strong reference; Android holds it weakly, so after the first GC events were dropped silently
+   (Robolectric's shadow holds it strongly, hiding the bug). Found from the device's telephony
+   registry and logcat during an outgoing call.
 
 ## Not automated
 
@@ -151,6 +155,11 @@ Record date, phone model/Android version, AVR firmware, and result for each.
 - [ ] Speaker configuration, Audyssey, channel levels, subwoofer level, crossovers, sound mode, volume limit, input.
 
 ### Phone calls (physical verification required)
+
+Watch the handler while testing: `adb logcat -c && adb logcat -s PurePlayCallState:D`
+(expect `call state: subscription N -> OFFHOOK/RINGING`, `pause -> …`, `pause acknowledged`, and on
+hang-up `IDLE`, `resume -> …`, `resume acknowledged`, or `resume: not eligible (reason)`).
+
 
 - [ ] Local and Denon playback: incoming call pauses, answering keeps it paused, hanging up resumes the same track at the same position.
 - [ ] Rejected and missed calls resume; outgoing calls pause and resume.

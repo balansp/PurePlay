@@ -105,5 +105,5 @@ increases volume automatically.
 ## Status
 
 Built and tested in this environment (see [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md)):
-274 automated tests pass; debug APK 41.6 MB (unminified, debuggable); release APK 4.36 MB (R8).
+277 automated tests pass; debug APK 41.6 MB (unminified, debuggable); release APK 4.36 MB (R8).
 **Nothing has been verified against a physical AVR-X1800H or on a physical Android device yet.**

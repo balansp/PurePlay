@@ -356,29 +356,53 @@ class PlaybackController(
      * resume (if focus already suppressed playback, isPlaying is false here and focus resumes it).
      */
     suspend fun onCallStateChanged(callActive: Boolean) = op {
+        val pb = _state.value.playback
+        callLog("call ${if (callActive) "started" else "ended"}: device=${transport.kind.label} status=${pb.status} loaded=$loaded inCall=$inCall")
         if (callActive) {
-            if (inCall) return@op
+            if (inCall) { callLog("already handling a call: ignored"); return@op }
             inCall = true
-            val pb = _state.value.playback
-            val track = pb.currentTrack ?: return@op
-            if (!pb.isPlaying || !loaded) return@op
-            try {
-                transport.pause()
-                callPause = CallPause(track.id, transport)
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
+            val track = pb.currentTrack
+            if (track == null || !pb.isPlaying || !loaded) { callLog("not playing before the call: nothing to pause"); return@op }
+            // A transient refusal (e.g. receiver command rate limit) must not leave music playing.
+            repeat(CALL_PAUSE_ATTEMPTS) { attempt ->
+                try {
+                    callLog("pause -> ${transport.kind.label} (attempt ${attempt + 1})")
+                    transport.pause()
+                    callPause = CallPause(track.id, transport)
+                    callLog("pause acknowledged by ${transport.kind.label}")
+                    return@op
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    callLog("pause failed: ${e.message}")
+                    kotlinx.coroutines.delay(CALL_PAUSE_RETRY_MS)
+                }
             }
         } else {
             if (!inCall) return@op
             inCall = false
-            val cp = callPause ?: return@op
+            val cp = callPause ?: run { callLog("resume: not eligible (not paused by the call handler or a user action intervened)"); return@op }
             callPause = null
-            val pb = _state.value.playback
-            if (cp.transport !== transport || pb.currentTrack?.id != cp.trackId || !loaded || pb.isPlaying) return@op
-            if (pb.status == PlaybackStatus.ERROR || blocked()) return@op
-            guarded { transport.play() }
+            val reason = when {
+                cp.transport !== transport -> "playback device changed or receiver disconnected"
+                pb.currentTrack?.id != cp.trackId -> "track changed"
+                !loaded || pb.status == PlaybackStatus.ERROR -> "playback error"
+                pb.isPlaying -> "already playing"
+                else -> playBlocker?.invoke()
+            }
+            if (reason != null) { callLog("resume: not eligible ($reason)"); return@op }
+            callLog("resume -> ${transport.kind.label}")
+            try {
+                transport.play()
+                callLog("resume acknowledged by ${transport.kind.label}")
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                callLog("resume failed: ${e.message}")
+                fail(e.message ?: "Resume failed")
+            }
         }
     }
+
+    private fun callLog(msg: String) { runCatching { android.util.Log.d(CallStateMonitorTag, msg) } }
 
     suspend fun persistNow() {
         val pb = _state.value.playback
@@ -533,6 +557,9 @@ class PlaybackController(
 
     companion object {
         const val RESTART_THRESHOLD_MS = 3_000L
+        private const val CallStateMonitorTag = "PurePlayCallState"
+        private const val CALL_PAUSE_ATTEMPTS = 3
+        private const val CALL_PAUSE_RETRY_MS = 400L
         const val SEEK_TOLERANCE_MS = 2_500L
         const val SEEK_SETTLE_TIMEOUT_MS = 4_000L
         private const val POSITION_SAVE_INTERVAL_MS = 5_000L

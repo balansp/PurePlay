@@ -89,6 +89,8 @@ class MainActivity : ComponentActivity() {
     @OptIn(UnstableApi::class)
     override fun onStart() {
         super.onStart()
+        // Idempotent; picks up a READ_PHONE_STATE grant made in system Settings.
+        playerViewModel.receivers.startCallMonitoring()
         // Binding a controller creates the MediaSession (notification, lock screen controls).
         controllerFuture = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
     }

@@ -31,7 +31,9 @@ class FakeTransport(override val kind: TransportKind = TransportKind.LOCAL, over
         return DeliveryInfo(kind, track.format.mimeType)
     }
     override suspend fun play() { calls += "play"; events_.tryEmit(TransportEvent.Status(PlaybackStatus.PLAYING)) }
-    override suspend fun pause() { calls += "pause"; events_.tryEmit(TransportEvent.Status(PlaybackStatus.PAUSED)) }
+    /** Number of upcoming pause() calls that fail (e.g. receiver command refused). */
+    var failPauses = 0
+    override suspend fun pause() { if (failPauses-- > 0) throw java.io.IOException("Command rate limited"); calls += "pause"; events_.tryEmit(TransportEvent.Status(PlaybackStatus.PAUSED)) }
     override suspend fun stop() { calls += "stop" }
     override suspend fun seekTo(positionMs: Long) {
         seekGate?.await()

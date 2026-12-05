@@ -614,4 +614,15 @@ class PlaybackControllerTest {
         c2.onCallStateChanged(false)
         assertEquals(listOf("pause"), t2.calls)
     }
+
+    @Test
+    fun `a transiently refused pause is retried so music does not keep playing during the call`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = playing()
+        t.failPauses = 1
+        c.onCallStateChanged(true)
+        assertEquals(listOf("pause"), t.calls)
+        assertFalse(c.state.value.playback.isPlaying)
+        c.onCallStateChanged(false)
+        assertEquals(listOf("pause", "play"), t.calls)
+    }
 }
