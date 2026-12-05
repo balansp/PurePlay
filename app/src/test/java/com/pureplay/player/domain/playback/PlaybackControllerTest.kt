@@ -544,4 +544,74 @@ class PlaybackControllerTest {
         c.togglePlayPause()
         assertTrue(c.state.value.playback.isPlaying)
     }
+
+    // ---- Phone call interruptions ----
+
+    private suspend fun TestScope.playing(): Pair<PlaybackController, FakeTransport> {
+        val (c, t) = controller(FakePersistence(tracks))
+        c.restore()
+        c.togglePlayPause()
+        t.calls.clear()
+        return c to t
+    }
+
+    @Test
+    fun `incoming, outgoing, rejected and missed calls pause once and resume once`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = playing()
+        // Incoming answered: RINGING, OFFHOOK, IDLE.
+        c.onCallStateChanged(true); c.onCallStateChanged(true); c.onCallStateChanged(false)
+        // Outgoing: OFFHOOK, IDLE. Rejected/missed: RINGING, IDLE.
+        c.onCallStateChanged(true); c.onCallStateChanged(false)
+        c.onCallStateChanged(true); c.onCallStateChanged(false)
+        assertEquals(List(3) { listOf("pause", "play") }.flatten(), t.calls)
+        assertTrue(c.state.value.playback.isPlaying)
+        assertEquals(tracks[0], c.state.value.playback.currentTrack)
+    }
+
+    @Test
+    fun `call waiting and repeated events never duplicate commands`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = playing()
+        repeat(4) { c.onCallStateChanged(true) }   // ringing, offhook, second call ringing, offhook
+        repeat(2) { c.onCallStateChanged(false) }  // idle reported twice
+        assertEquals(listOf("pause", "play"), t.calls)
+    }
+
+    @Test
+    fun `no resume when not playing before the call or after a user action during it`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = controller(FakePersistence(tracks))
+        c.restore()
+        c.onCallStateChanged(true); c.onCallStateChanged(false)
+        assertTrue("paused before the call stays paused", t.calls.isEmpty())
+
+        val actions: List<suspend (PlaybackController) -> Unit> = listOf(
+            { it.pause() },                      // manual pause (also lock screen / notification)
+            { it.next() },                       // changed track
+            { it.playTrack(tracks[5].id) },
+            { it.nextFolder() },
+            { it.switchTransport(FakeTransport()) }, // switched device
+        )
+        for (action in actions) {
+            val (c2, t2) = playing()
+            c2.onCallStateChanged(true)
+            action(c2)
+            t2.calls.clear()
+            c2.onCallStateChanged(false)
+            assertTrue(t2.calls.toString(), "play" !in t2.calls)
+        }
+    }
+
+    @Test
+    fun `receiver disconnect or an unavailable preferred receiver during the call prevents resume`() = runTest(UnconfinedTestDispatcher()) {
+        val (c, t) = playing()
+        c.onCallStateChanged(true)
+        t.events_.tryEmit(TransportEvent.Error("Receiver disconnected"))
+        c.onCallStateChanged(false)
+        assertEquals(listOf("pause"), t.calls)
+
+        val (c2, t2) = playing()
+        c2.onCallStateChanged(true)
+        c2.playBlocker = { "Denon AVR-X1800H unavailable — reconnecting" }
+        c2.onCallStateChanged(false)
+        assertEquals(listOf("pause"), t2.calls)
+    }
 }

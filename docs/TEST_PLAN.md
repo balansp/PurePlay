@@ -7,7 +7,7 @@ Run everything with:
 ```
 
 All automated tests run on the JVM (plain JUnit, kotlinx-coroutines-test, Turbine, Robolectric 4.16
-for Room/Compose). No emulator, device or real receiver is touched. **Last run: 262 tests, 0
+for Room/Compose). No emulator, device or real receiver is touched. **Last run: 270 tests, 0
 failures, 0 skipped.** The mock-receiver suite was re-run 10× and the HTTP suite 3× to check for
 flakiness (all passed after fixing the races described below).
 
@@ -18,19 +18,20 @@ flakiness (all passed after fixing the races described below).
 | `PlaylistDomainTest` | 7 | Recursive traversal, natural sorting, nested-selection de-duplication, 9-track A. R. Rahman fixture order |
 | `PlaylistRowsTest` | 6 | Hierarchical rows, indentation, hidden common prefix, unique keys, played/current/next/upcoming statuses, nested completed folders, summary |
 | `ShuffleEngineTest` | 31 | All four shuffle modes, three repeat modes, history, direct selection, queue add/remove, seeded determinism, `peekNext` equals the actual next track across Repeat All cycles in every mode, restored history excluded |
-| `PlaybackControllerTest` | 33 | Restore without autoplay, completion, repeat, transport switch, persistence of modes, toasts, unsupported formats, paused next/prev, playback history (confirmed completions only; skips/failures/disconnects excluded; Repeat All reset; Repeat One counted once; removal; replacement; persistence/restore) and next-track accuracy in all shuffle modes |
+| `PlaybackControllerTest` | 39 | Restore without autoplay, completion, repeat, transport switch, persistence of modes, toasts, unsupported formats, paused next/prev, playback history (confirmed completions only; skips/failures/disconnects excluded; Repeat All reset; Repeat One counted once; removal; replacement; persistence/restore) and next-track accuracy in all shuffle modes, phone calls (incoming/outgoing/rejected/missed, call waiting, consecutive, no resume after manual pause/track change/device switch/disconnect/unavailable receiver) |
 | `QueuePersistenceTest` (Robolectric/Room) | 4 | Queue persistence round-trip, replacement, special characters, 2 500-item chunking |
 | `NativeAudioParserTest` | 7 | FLAC STREAMINFO (incl. ID3 prefix, 24/192), WAV, AIFF (80-bit rate), DSF, ALAC (96 kHz via ALACSpecificConfig), garbage → null, quality line |
 | `HeosProtocolTest` | 13 | Command serialization, allowlist, URL/pid validation, encoding, response/event/error parsing, `command under process`, JSON |
 | `DlnaAndDiscoveryTest` | 11 | Device description, XXE refusal, SOAP envelope/response/fault, time parsing, protocol-info negotiation, DIDL escaping, SSDP, AVR-X1800H identification, Denon status parsing (incl. `MS` sound-mode reports) |
 | `ReceiverSafetyGuardTest` | 27 | Published volume is receiver-confirmed only and cleared on failure/disconnect, MVMAX republish, volume scale conversion, 75 ceiling, receiver limit, stale/unknown rejection, rate limiting, allowlist validation, identity gating, epoch discard, timeouts, bounded retries, external changes, sound-mode allowlist/rate limit/no retry/no volume, sound-mode report mapping |
 | `MediaHttpServerTest` (real sockets) | 13 | SHA-256 equality, full GET, ranges (open/suffix/clamped), reassembly hash, HEAD, 416 cases, DLNA headers, unauthorized tokens and traversal, revocation, non-LAN 403, concurrency + 503, interrupted clients, 256 MB sparse file |
-| `MockReceiverTest` (simulated AVR) | 38 | See below |
+| `MockReceiverTest` (simulated AVR) | 40 | See below |
 | `PlayerScreenTest` (Robolectric Compose) | 16 | Main player, 64 dp button, gestures (left/right; vertical, short & diagonal ignored), playlist icon (48 dp, beside the folder icon), shuffle/repeat cycling, play/pause, error/empty states, accessibility actions, sound-mode row (48 dp, hidden for local playback, disabled while unknown/pending, no overlapping touch targets) and selector |
 | `FolderAndDeviceUiTest` (Robolectric Compose) | 13 | Folder navigation/counts/breadcrumb, clickable and deeply nested breadcrumbs, tri-state select all, Play all / Shuffle & play with and without selection, rapid presses, empty/unreadable folders, recursive selection → 9 tracks without duplicates, single file add, search, device selector, manual IP validation |
 | `VolumeOverlayTest` (Robolectric Compose) | 7 | Overlay size, confirmed value / `--`, 2 s dismissal with timer reset, hide on disconnect, touch pass-through, Active Playlist positioning (8 dp, centred), progress over effective range and clamping |
 | `ActivePlaylistTest` (Robolectric Compose) | 6 | Hierarchy and summary, every status, shuffled history and actual next, tap keeps screen open, long-press removal confirmation, mini-player and back, 5,000-song list opened at the current song, indicators driven by the real controller incl. disconnection |
 | `ReceiverReconnectTest` (Robolectric + simulated AVR) | 7 | Auto-connect on load at last IP without side effects, IP change rediscovered by serial (impostor rejected), unavailable receiver retried with preference kept and no phone fallback, reconnection after loss without play/volume/sound-mode changes, switch to phone during an attempt wins and persists, switch back, single connection under repeated starts, DataStore persistence |
+| `CallStateMonitorTest` (Robolectric) | 2 | Android 12+ TelephonyCallback with READ_PHONE_STATE (denial degrades), Android 10 PhoneStateListener; RINGING/OFFHOOK/IDLE mapping |
 | `ReconnectLoopTest` | 2 | Backoff 2/5/10/20/30/30 s, immediate retry on network return, no attempts offline, single flight, cancel |
 | `ScreenshotTest` | 5 | Renders `docs/screenshots/player_and_playlist.png`, `active_playlist_shuffled.png`, `volume_overlay.png`, `file_explorer.png` and `sound_mode.png` |
 
@@ -148,6 +149,15 @@ Record date, phone model/Android version, AVR firmware, and result for each.
 ### Protected settings (verify unchanged after a full session)
 
 - [ ] Speaker configuration, Audyssey, channel levels, subwoofer level, crossovers, sound mode, volume limit, input.
+
+### Phone calls (physical verification required)
+
+- [ ] Local and Denon playback: incoming call pauses, answering keeps it paused, hanging up resumes the same track at the same position.
+- [ ] Rejected and missed calls resume; outgoing calls pause and resume.
+- [ ] Screen locked / app in background: same behaviour.
+- [ ] Pause manually during a call: stays paused afterwards. Change track or output during a call: no resume.
+- [ ] Receiver switched off during a call: no resume, no reconnect for it; volume and sound mode unchanged.
+- [ ] READ_PHONE_STATE denied: Denon playback is not paused for calls; local playback still pauses via audio focus.
 
 ### Sound mode (AVR-X1800H, physical verification required)
 

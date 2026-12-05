@@ -44,6 +44,8 @@ import com.pureplay.player.ui.playlist.ActivePlaylistScreen
 import com.pureplay.player.ui.theme.PurePlayTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import com.pureplay.player.domain.model.ConnectionState
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -53,6 +55,9 @@ class MainActivity : ComponentActivity() {
     private var lastVolumeToast = 0L
 
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private val phoneStatePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) playerViewModel.receivers.startCallMonitoring()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -68,6 +73,15 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+
+        // Android 12+ needs READ_PHONE_STATE to see call state. Only receiver playback needs it (local
+        // playback pauses via audio focus), so ask once a receiver is first connected. Denial is fine.
+        if (Build.VERSION.SDK_INT >= 31 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED
+        ) lifecycleScope.launch {
+            playerViewModel.receivers.state.first { it.connection == ConnectionState.CONNECTED }
+            phoneStatePermission.launch(Manifest.permission.READ_PHONE_STATE)
+        }
 
         setContent { PurePlayTheme { PurePlayRoot(playerViewModel) } }
     }

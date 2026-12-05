@@ -81,6 +81,10 @@ class PlaybackController(
     private var lastSavedPositionAt = 0L
     private var restored = false
     private var cycle = 0
+    private class CallPause(val trackId: String, val transport: PlaybackTransport)
+    /** Set only when the call handler itself paused playback. */
+    @Volatile private var callPause: CallPause? = null
+    private var inCall = false
     private var pendingSeekAt = 0L
     /** Latest requested seek; queued older requests are dropped (one command per user gesture burst). */
     @Volatile private var latestSeekRequest: Long? = null
@@ -139,6 +143,7 @@ class PlaybackController(
      * playback starts with the first track of the new sequence. The visible queue stays hierarchical.
      */
     suspend fun playNow(tracks: List<Track>, shuffle: ShuffleMode? = null) = op {
+        callPause = null // explicit user/device action: never auto-resume after the call
         val queue = SelectionResolver.dedupe(tracks) { it.id }
         if (queue.isEmpty()) return@op
         persistence.saveQueue(queue)
@@ -183,6 +188,7 @@ class PlaybackController(
         if (queue.size == s.queue.size) return@op
         persistence.saveQueue(queue)
         val wasCurrent = s.playback.currentTrack?.id == trackId
+        if (wasCurrent) callPause = null
         engine.onQueueChanged(queue.toItems())
         _state.update { it.copy(queue = queue) }
         if (trackId in s.completedIds) setCompleted(s.completedIds - trackId)
@@ -197,11 +203,13 @@ class PlaybackController(
     // ---- Transport controls ---------------------------------------------------------------------
 
     suspend fun playTrack(trackId: String) = op {
+        callPause = null // explicit user/device action: never auto-resume after the call
         if (!engine.select(trackId)) return@op
         loadCurrent(playWhenReady = true, startPositionMs = 0)
     }
 
     suspend fun togglePlayPause() = op {
+        callPause = null // explicit user/device action: never auto-resume after the call
         val pb = _state.value.playback
         if (pb.currentTrack == null) return@op
         if (pb.isPlaying) guarded { transport.pause() }
@@ -210,18 +218,21 @@ class PlaybackController(
     }
 
     suspend fun pause() = op {
+        callPause = null // explicit user/device action: never auto-resume after the call
         if (_state.value.playback.isPlaying) guarded { transport.pause() }
     }
 
     suspend fun play() = op {
+        callPause = null // explicit user/device action: never auto-resume after the call
         val pb = _state.value.playback
         if (pb.currentTrack == null || pb.isPlaying) return@op
         if (!loaded) loadCurrent(playWhenReady = true, startPositionMs = pb.positionMs) else if (!blocked()) guarded { transport.play() }
     }
 
-    suspend fun next() = op { advance(automatic = false) }
+    suspend fun next() = op { callPause = null; advance(automatic = false) }
 
     suspend fun previous() = op {
+        callPause = null // explicit user/device action: never auto-resume after the call
         val pb = _state.value.playback
         if (pb.positionMs > RESTART_THRESHOLD_MS && transport.canSeek && loaded) {
             guarded { transport.seekTo(0) }
@@ -238,10 +249,10 @@ class PlaybackController(
     }
 
     /** Plays the first song of the previous playable folder (no-op when there is none). */
-    suspend fun previousFolder() = op { jumpFolder(-1) }
+    suspend fun previousFolder() = op { callPause = null; jumpFolder(-1) }
 
     /** Plays the first song of the next playable folder (no-op when there is none). */
-    suspend fun nextFolder() = op { jumpFolder(+1) }
+    suspend fun nextFolder() = op { callPause = null; jumpFolder(+1) }
 
     private suspend fun jumpFolder(direction: Int) {
         engine.jumpFolder(direction) ?: return
@@ -312,6 +323,7 @@ class PlaybackController(
      * presses play. Position is kept so playback can continue from the same point.
      */
     suspend fun switchTransport(newTransport: PlaybackTransport) = op {
+        callPause = null // explicit user/device action: never auto-resume after the call
         if (newTransport === transport) return@op
         val old = transport
         runCatching { old.stop() }
@@ -330,6 +342,41 @@ class PlaybackController(
                     pendingSeekMs = null,
                 ),
             )
+        }
+    }
+
+    /**
+     * Phone call state from the telephony monitor (RINGING/OFFHOOK = true, IDLE = false). The only
+     * automatic resume in PurePlay: playback that was playing when a call began, and was paused by
+     * this handler, resumes when the call ends — on the same transport instance (same verified
+     * receiver session or the phone) and the same track, unless the user acted in between. Uses the
+     * normal transport pause/play (receiver commands go through ReceiverSafetyGuard); never volume.
+     * Repeated events (RINGING→OFFHOOK, call waiting) are ignored while a call is active. Local
+     * playback is also covered by ExoPlayer's audio focus handling; whichever pauses first owns the
+     * resume (if focus already suppressed playback, isPlaying is false here and focus resumes it).
+     */
+    suspend fun onCallStateChanged(callActive: Boolean) = op {
+        if (callActive) {
+            if (inCall) return@op
+            inCall = true
+            val pb = _state.value.playback
+            val track = pb.currentTrack ?: return@op
+            if (!pb.isPlaying || !loaded) return@op
+            try {
+                transport.pause()
+                callPause = CallPause(track.id, transport)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+            }
+        } else {
+            if (!inCall) return@op
+            inCall = false
+            val cp = callPause ?: return@op
+            callPause = null
+            val pb = _state.value.playback
+            if (cp.transport !== transport || pb.currentTrack?.id != cp.trackId || !loaded || pb.isPlaying) return@op
+            if (pb.status == PlaybackStatus.ERROR || blocked()) return@op
+            guarded { transport.play() }
         }
     }
 
@@ -454,6 +501,7 @@ class PlaybackController(
                 advance(automatic = true)
             }
             is TransportEvent.Error -> {
+                callPause = null // e.g. receiver disconnected during a call: never resume
                 loaded = false
                 fail(event.message)
             }

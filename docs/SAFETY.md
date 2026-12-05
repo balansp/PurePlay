@@ -100,6 +100,25 @@ changes only on an explicit selection in the device dialog — never because of 
 * Choosing **This phone** stores PHONE, cancels all receiver work, closes the session and restores
   normal Android volume keys; PurePlay does not reconnect until the receiver is chosen again.
 
+## Phone calls (the only automatic resume)
+
+When a call starts ringing or an outgoing call begins (call state RINGING/OFFHOOK), playback that is
+playing is paused with the normal transport pause (receiver: through ReceiverSafetyGuard). When the
+call ends — answered, rejected or missed (IDLE) — it resumes with the normal play command, but only if:
+
+* this handler paused it (not the user, not audio focus);
+* the same transport instance is still active (same verified receiver session, or the phone) and the
+  same track is current;
+* nothing happened in between: no manual play/pause (app, notification or lock screen), track or
+  folder change, playlist replacement, removal of the current track, device switch, playback error or
+  receiver disconnection, and the preferred receiver is not unavailable.
+
+It never reconnects or powers on a receiver for this, never sends volume or sound-mode commands and
+never reloads the stream. Repeated events (RINGING→OFFHOOK, call waiting, duplicate IDLE) are
+ignored. Only the call *state* is read: Android 12+ needs READ_PHONE_STATE, requested once a receiver
+first connects; if denied, local playback still pauses/resumes via ExoPlayer audio focus and receiver
+playback is simply not paused for calls. No call log, contacts or phone numbers are accessed.
+
 ## Required precautions for the first physical tests
 
 1. On the AVR set **Setup ▸ Audio ▸ Volume ▸ Limit** to a conservative value (e.g. 60 = −20 dB).

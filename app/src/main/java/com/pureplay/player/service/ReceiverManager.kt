@@ -87,6 +87,12 @@ class ReceiverManager @Inject constructor(
 
     private val _state = MutableStateFlow(ReceiverState())
 
+    /** Pauses/resumes around phone calls for every transport; lives as long as the app process. */
+    private val callMonitor = CallStateMonitor(context) { active -> scope.launch { controller.onCallStateChanged(active) } }
+
+    /** Call after READ_PHONE_STATE is granted (Android 12+). */
+    fun startCallMonitoring() = callMonitor.start()
+
     private val _discovered = MutableStateFlow<List<ReceiverDevice>>(emptyList())
     val discovered: StateFlow<List<ReceiverDevice>> = _discovered.asStateFlow()
 
@@ -117,6 +123,7 @@ class ReceiverManager @Inject constructor(
                 override fun onAvailable(network: Network) = reconnect.kick()
             })
         }
+        callMonitor.start()
         val locks = StreamingLocks(context)
         scope.launch {
             controller.state

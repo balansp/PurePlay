@@ -654,4 +654,47 @@ class MockReceiverTest {
         assertEquals(setOf(first), c.state.value.completedIds)
         assertTrue(volumeWrites.isEmpty())
     }
+
+    // ---------------- Phone calls on the receiver ----------------
+
+    @Test
+    fun `phone call pauses and resumes the same receiver track over dlna and heos without volume or sound mode changes`() = runBlocking {
+        for (dlna in listOf(true, false)) {
+            val (t, _) = connect(dlna)
+            val c = com.pureplay.player.domain.playback.PlaybackController(scope, com.pureplay.player.testutil.FakePersistence(), com.pureplay.player.domain.shuffle.ShuffleEngine(), t)
+            c.restore()
+            val songs = listOf(track("01 Aalochane.flac"), track("02 Kanasalu.flac"))
+            c.playNow(songs)
+            eventually { mock.transportState == "PLAYING" && c.state.value.playback.isPlaying }
+            val uri = mock.currentUri
+            c.onCallStateChanged(true)
+            eventually { mock.transportState == "PAUSED_PLAYBACK" }
+            c.onCallStateChanged(true) // OFFHOOK after RINGING
+            c.onCallStateChanged(false)
+            eventually { mock.transportState == "PLAYING" }
+            assertEquals(uri, mock.currentUri) // same track, same stream; nothing reloaded
+            assertTrue(mock.denonCommands.none { (it.startsWith("MV") && it != "MV?") || (it.startsWith("MS") && it != "MS?") })
+            assertEquals(30.0, mock.volume, 0.0)
+            sessions.removeAt(sessions.lastIndex).close()
+            guard.endSession()
+        }
+    }
+
+    @Test
+    fun `receiver lost during a call is not resumed or reconnected for it`() = runBlocking {
+        val (t, _) = connect()
+        val c = com.pureplay.player.domain.playback.PlaybackController(scope, com.pureplay.player.testutil.FakePersistence(), com.pureplay.player.domain.shuffle.ShuffleEngine(), t)
+        c.restore()
+        c.playNow(listOf(track()))
+        eventually { mock.transportState == "PLAYING" && c.state.value.playback.isPlaying }
+        c.onCallStateChanged(true)
+        eventually { mock.transportState == "PAUSED_PLAYBACK" }
+        mock.dropConnections()
+        eventually { c.state.value.playback.status == com.pureplay.player.domain.model.PlaybackStatus.ERROR }
+        val before = mock.dlnaActions.size
+        c.onCallStateChanged(false)
+        delay(300)
+        assertEquals(before, mock.dlnaActions.size)
+        assertEquals("PAUSED_PLAYBACK", mock.transportState)
+    }
 }
